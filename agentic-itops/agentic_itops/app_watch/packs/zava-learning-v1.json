@@ -1,0 +1,33 @@
+{
+  "pack_id": "zava-learning-v1",
+  "domain": "zava-learning",
+  "data_class": "real-nonprod",
+  "subscription_id": "643febd3-3170-4110-80f9-fc8980b70a7a",
+  "resource_group": "rg-zava-learning-vigil-scus",
+  "workspace_id": "26c9e28d-01a2-48a8-8338-b79e6c72b454",
+  "bin_minutes": 5,
+  "window_bins": 6,
+  "ingestion_lag_minutes": 5,
+  "baseline_bins": 288,
+  "consecutive_bins": 2,
+  "cooldown_minutes": 30,
+  "alert_apps": {
+    "Zava-portal-5xx-elevated": "learner-portal",
+    "Zava-quiz-launch-failing": "learner-portal",
+    "Zava-quiz-api-latency-elevated": "assessment-api",
+    "Zava-grade-exports-failing": "vm-zava-reporting-mr764lwk5rm5y"
+  },
+  "resource_types": {
+    "default": "Microsoft.App/containerApps",
+    "vm-zava-reporting-mr764lwk5rm5y": "Microsoft.Compute/virtualMachines"
+  },
+  "signals": {
+    "requests": {"min_requests": 20, "failure_rate_floor": 0.05, "failure_rate_multiplier": 2.0,
+                 "p95_multiplier": 2.0, "p95_floor_ms": 1000},
+    "dependencies": {"min_failures": 10, "failure_rate_floor": 0.10},
+    "exceptions": {"min_count": 5, "multiplier": 3.0},
+    "containers": {"min_warning_events": 3, "warning_multiplier": 3.0,
+                   "console_error_min": 20, "console_error_multiplier": 3.0},
+    "gateway": {"min_requests": 20, "failure_rate_floor": 0.05}
+  }
+}

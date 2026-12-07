@@ -83,6 +83,104 @@ def test_reasoning_receipt_and_projection_are_durable_and_idempotent(tmp_path):
     assert len(f.transport.calls) == calls
 
 
+def test_running_build_guard_blocks_before_application_and_paid_reservation(tmp_path):
+    f = integrated(tmp_path)
+
+    def denied():
+        raise ContractError("approved running build differs")
+
+    f.jobs.before_paid_call = denied
+    with pytest.raises(ContractError, match="approved running build differs"):
+        f.worker.process_once("reasoning")
+    assert f.store.get_job(f.job_id)["status"] == "failed"
+    with pytest.raises(KeyError):
+        f.results.get(f.job_id)
+    assert f.transport.calls == []
+    with f.runtime.ledger.factory() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM itops_runtime_call").fetchone()[0] == 0
+
+
+def test_missing_stage_schema_blocks_before_application_and_paid_reservation(tmp_path):
+    f = integrated(tmp_path)
+    with f.store._transaction() as cursor:
+        cursor.execute(f"DROP TABLE {f.jobs.stage_journal.table}")
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        f.worker.process_once("reasoning")
+    assert f.store.get_job(f.job_id)["status"] == "failed"
+    with pytest.raises(KeyError):
+        f.results.get(f.job_id)
+    assert f.transport.calls == []
+
+
+def test_running_build_guard_rechecked_after_provider_and_stops_continuation(tmp_path):
+    f = integrated(tmp_path)
+
+    def admitted_once():
+        if f.transport.calls:
+            raise ContractError("approved running build changed during reasoning")
+
+    f.jobs.before_paid_call = f.runtime.before_paid_call = admitted_once
+    with pytest.raises(ContractError, match="changed during reasoning"):
+        f.worker.process_once("reasoning")
+    assert f.store.get_job(f.job_id)["status"] == "failed"
+    assert f.results.get(f.job_id)["result"] is None
+    assert len(f.transport.calls) == 1
+    with f.store._transaction() as cursor:
+        cursor.execute(f"SELECT COUNT(*) FROM {f.jobs.stage_journal.table} WHERE workflow_id=?", (f.job_id,))
+        assert cursor.fetchone()[0] >= 3
+    from agentic_itops.review.stage_diagnostics import StageDiagnostics
+    report = StageDiagnostics(f.jobs.stage_journal).read(f.job_id, f.candidate["source"])
+    assert report["workflow_failure"]["exception_class"] == "ContractError"
+    assert report["workflow_status"] == "failed"
+    assert report["automatic_retry_allowed"] is False
+
+
+def test_late_model_failure_retains_validated_outputs_without_final_acceptance(tmp_path):
+    from agentic_itops.review.stage_diagnostics import StageDiagnostics
+    f = integrated(tmp_path)
+    original = f.transport.respond
+
+    def fail_final_identity(agent, history, *args):
+        response = original(agent, history, *args)
+        if agent.reference.name == "ops-orchestrator":
+            for item in response["output"]:
+                if item["type"] == "message":
+                    output = json.loads(item["content"][0]["text"])
+                    output["incident_fingerprint"] = "rejected-value-must-not-leak"
+                    item["content"][0]["text"] = json.dumps(output)
+        return response
+
+    f.transport.respond = fail_final_identity
+    with pytest.raises(ValidationError):
+        f.worker.process_once("reasoning")
+    assert f.results.get(f.job_id)["result"] is None
+    report = StageDiagnostics(f.jobs.stage_journal).read(f.job_id, f.candidate["source"])
+    assert report["journal_status"] == "available"
+    assert report["workflow_status"] == "failed"
+    assert report["final_result_available"] is False
+    assert report["acceptance_allowed"] is False
+    assert report["automatic_retry_allowed"] is False
+    assert "rejected-value-must-not-leak" not in json.dumps(report)
+    validated = [stage for stage in report["stages"] if stage["status"] == "validated"]
+    assert len(validated) == 6
+    assert all(stage["validated_output_retained"] for stage in validated)
+    assert all(stage["candidate_sha256"] == f.reference.sha256 for stage in validated)
+    failed = [stage for stage in report["stages"] if stage["status"] == "failed"]
+    assert [stage["agent"] for stage in failed] == ["ops-orchestrator"]
+    assert failed[0]["failure"]["exception_class"] == "ValidationError"
+    with f.store._transaction() as cursor:
+        events = f.jobs.stage_journal._events(cursor, f.job_id)
+    outputs = [event for event in events if event["event_kind"] == "stage_validated"]
+    assert len(outputs) == 6
+    for event in outputs:
+        reference = EvidenceRef(**event["metadata"]["output_reference"])
+        output = strict_json(f.runtime.evidence.read(reference))
+        assert digest(output) == event["metadata"]["output_sha256"]
+    calls = len(f.transport.calls)
+    assert not f.worker.process_once("reasoning", job_id=f.job_id)
+    assert len(f.transport.calls) == calls
+
+
 def test_full_nine_jobs_require_authoritative_closure_and_new_review(tmp_path):
     f = integrated(tmp_path)
     f.worker.process_once("reasoning")
@@ -400,11 +498,15 @@ def test_enabled_detector_requires_exact_reviewed_policy_hash(tmp_path):
     assert RuntimeConfiguration.parse(value).policies[0].enabled is True
 
 
-def test_function_entrypoints_have_actual_routes_and_no_schedules():
+def test_function_entrypoints_have_actual_routes_and_only_isolated_watch_timers():
     import importlib.util
     for host, expected in (("worker", {"work/{kind}", "lifecycle/postmortem", "jobs/{job_id}", "results/project",
                                      "preflight/source-access", "jobs/{job_id}/advance", "jobs/{job_id}/budget",
-                                     "jobs/{job_id}/readiness", "results/replacement"}),
+                                     "jobs/{job_id}/readiness", "results/replacement", "log-evidence/{operation}",
+                                     "watch/status", "watch/analysis/{operation}", "watch/agent/{operation}",
+                                     "watch/recipes/{operation}", "watch/outputs/{operation}",
+                                     "watch/notifications/{operation}", "watch/reactive/{operation}",
+                                     "internal/watch/reactive/audit/{operation}"}),
                            ("tools", {"dispatch", "mcp", *[item[1] for item in HTTP_OPERATIONS.values()]})):
         path = ROOT / "services" / host / "function_app.py"
         spec = importlib.util.spec_from_file_location("unit_" + host, path)
@@ -414,7 +516,22 @@ def test_function_entrypoints_have_actual_routes_and_no_schedules():
         bindings = [json.loads(item.get_function_json())["bindings"] for item in functions]
         triggers = [item for group in bindings for item in group if item["type"] == "httpTrigger"]
         assert {item["route"] for item in triggers} == expected
-        assert len(triggers) == len(functions)
+        timers = [item for group in bindings for item in group if item["type"] == "timerTrigger"]
+        assert len(timers) == (7 if host == "worker" else 0)
+        assert len(triggers) + len(timers) == len(functions)
+        schedules = {
+            function.get_function_name(): binding["schedule"]
+            for function, group in zip(functions, bindings) for binding in group
+            if binding["type"] == "timerTrigger"
+        }
+        assert schedules == ({"watch_observe": "0 * * * * *", "watch_analyze": "30 * * * * *",
+                              "watch_assess": "45 * * * * *", "watch_recipe_evaluate": "15 * * * * *",
+                              "watch_project_outputs": "45 * * * * *", "watch_deliver_notifications": "25 * * * * *",
+                              "watch_investigate_reactive": "20 * * * * *"}
+                             if host == "worker" else {})
+        for timer in timers:
+            assert timer["runOnStartup"] is False
+            assert timer["useMonitor"] is True
 
 
 def test_real_search_binding_is_registered_for_all_declared_users():
@@ -464,6 +581,10 @@ def test_workflow_search_queries_are_source_owned_and_guarded(tmp_path):
     assert "observations" not in calls[0]["query"]
     assert set(closes) == {"embedding", "search"}
     assert parent_calls == [f.job_id]
+    # The deterministic per-workflow query is embedded once, then reused (still guarded).
+    guarded = len(guards)
+    assert search(context)["status"] == "complete"
+    assert len(calls) == 1 and closes.count("embedding") == 1 and len(guards) >= guarded
 
 
 def test_query_embedding_factory_uses_explicit_shared_monthly_scope(tmp_path, monkeypatch):
@@ -595,6 +716,8 @@ def test_production_factory_binds_exact_nine_versions_without_cloud_calls(
         "ITOPS_TOOLS_TOKEN_SCOPE": "api://" + CLIENT + "/.default",
         "ITOPS_PROJECTION_TOKEN_SCOPE": "api://" + CLIENT + "/.default"}
     config = configuration(f)
+    # r33 (card M-02, C1): a Luna registration needs a budget at or above Luna's ledger-rate floor.
+    config["budget"].update(input_nanodollars_per_token=550, output_nanodollars_per_token=1980)
     environment["ITOPS_EMBEDDING_BUDGET_JSON"] = json.dumps(config["budget"])
     if observe_only:
         from tests.test_usage_policy import approved_usage
@@ -687,6 +810,11 @@ def test_explicit_managed_identity_factory_has_no_developer_chain(monkeypatch):
     monkeypatch.setattr(azure.identity, "ManagedIdentityCredential", lambda **kwargs: calls.append(kwargs) or "identity")
     assert _identity({"AZURE_CLIENT_ID": CLIENT}) == "identity"
     assert calls == [{"client_id": CLIENT, "retry_total": 0, "connection_timeout": 5, "read_timeout": 5}]
+    assert _identity({"AZURE_CLIENT_ID": CLIENT}, read_timeout=30) == "identity"
+    assert calls[-1] == {"client_id": CLIENT, "retry_total": 0, "connection_timeout": 5, "read_timeout": 30}
+    for invalid in (0, 31, True, "30"):
+        with pytest.raises(ContractError):
+            _identity({"AZURE_CLIENT_ID": CLIENT}, read_timeout=invalid)
     with pytest.raises(ContractError):
         _identity({})
     with pytest.raises(ContractError):

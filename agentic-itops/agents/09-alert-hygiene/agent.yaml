@@ -1,4 +1,5 @@
 name: alert-hygiene
+output_contract_version: us93-portfolio-v2
 display_name: Alert Hygiene Analyst
 model: gpt-4o
 temperature: 0.2

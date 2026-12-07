@@ -93,7 +93,7 @@ class SignalContractTests(unittest.TestCase):
                     self.assertNotIn(row["EventId"], ids)
                     ids.add(row["EventId"])
         self.assertEqual(covered, set(self.schema["properties"]["Surface"]["enum"]))
-        self.assertEqual(len(cases), 162)  # Nine normal sets and 45 interventions, three phases each.
+        self.assertEqual(len(cases), 165)  # Nine normal sets and 46 interventions, three phases each.
         self.assertGreaterEqual(len(ids), len(cases))
 
     def test_examples_are_generated_deterministically_and_cover_surfaces(self):

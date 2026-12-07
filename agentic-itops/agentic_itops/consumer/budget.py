@@ -9,7 +9,7 @@ import re
 from typing import Callable
 from uuid import UUID
 
-from .contracts import ContractError, digest, iso, utc
+from .contracts import ContractError, canonical, digest, iso, strict_json, utc
 from .storage_contract import IntegrityConflict
 from ..foundry_contracts import AgentVersionReference
 
@@ -138,12 +138,39 @@ class MonthlyLimitAmendment:
         utc(self.expires_at_utc)
 
 
+@dataclass(frozen=True)
+class MonthlyAmendmentBaseline:
+    """Immutable complete approved inspection snapshot, never an executable callback."""
+    snapshot_json: str
+
+    def __post_init__(self):
+        if not isinstance(self.snapshot_json, str) or len(self.snapshot_json.encode("utf-8")) > 131072:
+            raise ContractError("bounded monthly amendment baseline required")
+        value = strict_json(self.snapshot_json)
+        if (type(value) is not dict or set(value) != {"scope", "workflows"}
+                or type(value["scope"]) is not dict or type(value["workflows"]) is not dict
+                or not 1 <= len(value["workflows"]) <= 256
+                or type(value["scope"].get("workflow_count")) is not int
+                or value["scope"]["workflow_count"] != len(value["workflows"])
+                or any(type(item) is not dict for item in value["workflows"].values())):
+            raise ContractError("complete monthly amendment baseline required")
+        for key in value["workflows"]:
+            _key(key)
+        if canonical(value).decode("utf-8") != self.snapshot_json:
+            raise ContractError("canonical monthly amendment baseline required")
+
+    @classmethod
+    def parse(cls, value):
+        return cls(canonical(value).decode("utf-8"))
+
+
 class BudgetLedger:
     """Durable conservative reservations; not an Azure subscription spending cap."""
 
     def __init__(self, connection_factory: Callable, limits: BudgetLimits, scope_key: str,
                  *, dialect: str = "sqlserver", clock: Callable | None = None,
                  monthly_limit_amendment: MonthlyLimitAmendment | None = None,
+                 amendment_baseline: MonthlyAmendmentBaseline | None = None,
                  usage_authorization: UsageAuthorization | None = None):
         if dialect not in ("sqlserver", "sqlite-local-test"):
             raise ContractError("an explicit supported budget database is required")
@@ -167,6 +194,11 @@ class BudgetLedger:
                 or monthly_limit_amendment.new_limit_nanodollars != limits.monthly_nanodollars):
             raise ContractError("monthly amendment differs from the configured scope or approved policy")
         self.monthly_limit_amendment = monthly_limit_amendment
+        if amendment_baseline is not None and (
+                monthly_limit_amendment is None or not isinstance(amendment_baseline, MonthlyAmendmentBaseline)
+                or monthly_limit_amendment.workflow_id in strict_json(amendment_baseline.snapshot_json)["workflows"]):
+            raise ContractError("approved baseline requires an amendment and a new workflow")
+        self.amendment_baseline = amendment_baseline
 
     def _authorize_usage(self, now):
         if not self.limits.caps_enforced and (
@@ -213,10 +245,20 @@ class BudgetLedger:
         with self._transaction() as cursor:
             now = self._now(cursor)
             self._authorize_usage(now)
+            inventory = None
+            if self.amendment_baseline is not None:
+                # Lock the entire scope's workflow predicate before any month/call
+                # locks, matching reserve/settle order and fencing zero-cost inserts.
+                cursor.execute(
+                    f"SELECT workflow_id FROM {self._locked('itops_runtime_workflow')} "
+                    "WHERE scope_key=? ORDER BY workflow_id", (self.scope,))
+                inventory = [row[0] for row in cursor.fetchall()]
             cursor.execute(f"SELECT policy_hash,deadline_at,scope_key FROM {self._locked('itops_runtime_workflow')} "
                            "WHERE workflow_id=?", (workflow_id,))
             existing = cursor.fetchone()
             if existing:
+                if self.amendment_baseline is not None:
+                    raise IntegrityConflict("amendment workflow already exists; reconcile without reopening")
                 if existing[0] != self.limits.sha256 or existing[2] != self.scope:
                     raise IntegrityConflict("workflow budget policy cannot change")
                 if now >= utc(existing[1]):
@@ -234,11 +276,19 @@ class BudgetLedger:
                 if period is None or tuple(period) != (
                         amendment.expected_limit_nanodollars, amendment.expected_accounted_nanodollars):
                     raise IntegrityConflict("monthly amendment baseline differs from durable accounting")
+                if self.amendment_baseline is not None:
+                    self._verify_amendment_baseline(cursor, inventory)
                 cursor.execute(
-                    "SELECT COUNT(*) FROM itops_runtime_call WHERE scope_key=? AND state IN ('reserved','overrun')",
+                    f"SELECT COUNT(*) FROM {self._locked('itops_runtime_call')} "
+                    "WHERE scope_key=? AND state IN ('reserved','overrun')",
                     (self.scope,))
                 if cursor.fetchone()[0]:
                     raise IntegrityConflict("monthly amendment requires reconciled provider attempts")
+                # Scope/history locks may wait: never reuse the pre-lock clock
+                # when deciding whether the approval still authorizes the write.
+                now = self._now(cursor)
+                if now >= utc(amendment.expires_at_utc) or now.strftime("%Y-%m") != amendment.month_key:
+                    raise IntegrityConflict("monthly amendment expired or changed month while acquiring locks")
                 cursor.execute(
                     "UPDATE itops_runtime_month SET limit_nanos=? WHERE scope_key=? AND month_key=?",
                     (amendment.new_limit_nanodollars, self.scope, amendment.month_key))
@@ -277,30 +327,59 @@ class BudgetLedger:
             "accounted_nanodollars": row[1] if row is not None else 0,
         }
 
+    def ensure_month_limit(self) -> dict:
+        """Create the current month at the configured cap, or raise a lower stored cap to it.
+
+        Never lowers a stored cap or touches accounted spend; the configured cap is
+        the packaged, authority-bound policy.
+        """
+        if not self.limits.caps_enforced:
+            raise ContractError("only enforced policies may set the monthly cap")
+        with self._transaction() as cursor:
+            month = self._now(cursor).strftime("%Y-%m")
+            cursor.execute(f"SELECT limit_nanos FROM {self._locked('itops_runtime_month')} "
+                           "WHERE scope_key=? AND month_key=?", (self.scope, month))
+            row = cursor.fetchone()
+            if row is None:
+                cursor.execute("INSERT INTO itops_runtime_month VALUES (?,?,?,0)",
+                               (self.scope, month, self.limits.monthly_nanodollars))
+            elif row[0] < self.limits.monthly_nanodollars:
+                cursor.execute("UPDATE itops_runtime_month SET limit_nanos=? WHERE scope_key=? AND month_key=?",
+                               (self.limits.monthly_nanodollars, self.scope, month))
+        return self.inspect_month()
+
     def inspect_workflow(self, workflow_id: str, *, include_dispatches: bool = False) -> dict:
         """Read historical accounting without admitting work or releasing reservations."""
         with self._transaction() as cursor:
+            return self._inspect_workflow(cursor, workflow_id, include_dispatches=include_dispatches)
+
+    def _inspect_workflow(self, cursor, workflow_id, *, include_dispatches=False, locked=False):
+        table = self._locked if locked else lambda name: name
+        cursor.execute(
+            "SELECT policy_hash,deadline_at,api_calls,tool_calls,tokens_accounted,stop_reason "
+            f"FROM {table('itops_runtime_workflow')} WHERE workflow_id=? AND scope_key=?",
+            (_key(workflow_id), self.scope))
+        row = cursor.fetchone()
+        if row is None:
+            return {"status": "not_admitted"}
+        cursor.execute(
+            f"SELECT state,COUNT(*),SUM(charged_nanos) FROM {table('itops_runtime_call')} "
+            "WHERE workflow_id=? AND scope_key=? GROUP BY state",
+            (workflow_id, self.scope))
+        states = cursor.fetchall()
+        if include_dispatches:
             cursor.execute(
-                "SELECT policy_hash,deadline_at,api_calls,tool_calls,tokens_accounted,stop_reason "
-                "FROM itops_runtime_workflow WHERE workflow_id=? AND scope_key=?",
-                (_key(workflow_id), self.scope))
-            row = cursor.fetchone()
-            if row is None:
-                return {"status": "not_admitted"}
+                f"SELECT agent_name,state,COUNT(*) FROM {table('itops_runtime_call')} "
+                "WHERE workflow_id=? AND scope_key=? GROUP BY agent_name,state", (workflow_id, self.scope))
+            agent_rows = cursor.fetchall()
+            # Tool rows are immutable and the worker has SELECT/INSERT only.
+            # The scope workflow fence precedes this shared serializable range.
+            tool_table = "itops_runtime_tool" + (
+                " WITH (HOLDLOCK)" if locked and self.dialect == "sqlserver" else "")
             cursor.execute(
-                "SELECT state,COUNT(*),SUM(charged_nanos) FROM itops_runtime_call "
-                "WHERE workflow_id=? AND scope_key=? GROUP BY state",
-                (workflow_id, self.scope))
-            states = cursor.fetchall()
-            if include_dispatches:
-                cursor.execute(
-                    "SELECT agent_name,state,COUNT(*) FROM itops_runtime_call "
-                    "WHERE workflow_id=? AND scope_key=? GROUP BY agent_name,state", (workflow_id, self.scope))
-                agent_rows = cursor.fetchall()
-                cursor.execute(
-                    "SELECT tool_name,COUNT(*) FROM itops_runtime_tool WHERE workflow_id=? GROUP BY tool_name",
-                    (workflow_id,))
-                tool_rows = cursor.fetchall()
+                f"SELECT tool_name,COUNT(*) FROM {tool_table} "
+                "WHERE workflow_id=? GROUP BY tool_name", (workflow_id,))
+            tool_rows = cursor.fetchall()
         summary = self._call_summary(states)
         result = {
             "status": "admitted", "policy_hash": row[0], "deadline_at_utc": iso(utc(row[1])),
@@ -343,20 +422,36 @@ class BudgetLedger:
     def inspect_scope(self) -> dict:
         """Read all scope history, including earlier policies, months and unknown charges."""
         with self._transaction() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*),COALESCE(SUM(api_calls),0),COALESCE(SUM(tool_calls),0) "
-                "FROM itops_runtime_workflow WHERE scope_key=?", (self.scope,))
-            row = cursor.fetchone()
-            cursor.execute(
-                "SELECT state,COUNT(*),SUM(charged_nanos) FROM itops_runtime_call "
-                "WHERE scope_key=? GROUP BY state", (self.scope,))
-            states = cursor.fetchall()
+            return self._inspect_scope(cursor)
+
+    def _inspect_scope(self, cursor, *, locked=False):
+        table = self._locked if locked else lambda name: name
+        cursor.execute(
+            "SELECT COUNT(*),COALESCE(SUM(api_calls),0),COALESCE(SUM(tool_calls),0) "
+            f"FROM {table('itops_runtime_workflow')} WHERE scope_key=?", (self.scope,))
+        row = cursor.fetchone()
+        cursor.execute(
+            f"SELECT state,COUNT(*),SUM(charged_nanos) FROM {table('itops_runtime_call')} "
+            "WHERE scope_key=? GROUP BY state", (self.scope,))
+        states = cursor.fetchall()
         summary = self._call_summary(states)
         if (any(type(value) is not int or value < 0 for value in row)
                 or row[1] != sum(summary["call_states"].values())):
             raise IntegrityConflict("scope counters differ from durable provider reservations")
         return {"scope_basis": "all_history_for_configured_scope", "workflow_count": row[0],
                 "api_calls": row[1], "tool_calls": row[2], **summary}
+
+    def _verify_amendment_baseline(self, cursor, inventory):
+        expected = strict_json(self.amendment_baseline.snapshot_json)
+        if inventory != sorted(expected["workflows"]):
+            raise IntegrityConflict("monthly amendment complete workflow inventory differs")
+        actual = {
+            "scope": self._inspect_scope(cursor, locked=True),
+            "workflows": {key: self._inspect_workflow(cursor, key, include_dispatches=True, locked=True)
+                          for key in inventory},
+        }
+        if canonical(actual) != canonical(expected):
+            raise IntegrityConflict("monthly amendment complete workflow history differs")
 
     def _workflow(self, cursor, workflow_id: str, now: datetime):
         self._authorize_usage(now)

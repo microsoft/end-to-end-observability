@@ -15,19 +15,25 @@ import socket
 import ssl
 import threading
 import time
+import traceback
 from urllib.parse import urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .migrate import MigrationError, apply_grants, apply_migrations, sql_failure_metadata
 
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE_DIRECTORY = Path("/home/data/itops-bootstrap")
-OPERATIONS = {"migrate", "grants", "secrets", "review-scopes", "search", "deploy", "deploy-preflight", "probe-source"}
+OPERATIONS = {"migrate", "grants", "secrets", "review-scopes", "search", "deploy", "deploy-worker", "deploy-preflight", "probe-source",
+              "verify-deployments"}
 
 
 class BootstrapError(RuntimeError):
     pass
+
+
+class BootstrapClaimed(BootstrapError):
+    """A durable execution claim requires reconciliation, not another execution."""
 
 
 def canonical(value) -> bytes:
@@ -64,6 +70,8 @@ def load_manifest(path: Path, environment: dict | os._Environ) -> dict:
                 "runtime_object_ids", "review_scopes", "search_index", "packages"}
     if isinstance(value, dict) and value.get("operations") == ["probe-source"]:
         required.add("source_probe")
+    if isinstance(value, dict) and value.get("operations") == ["verify-deployments"]:
+        required.add("provider_verification")
     if isinstance(value, dict) and "grants" in value.get("operations", []):
         required.add("runtime_client_ids")
     if isinstance(value, dict) and "review-scopes" in value.get("operations", []):
@@ -95,6 +103,11 @@ def load_manifest(path: Path, environment: dict | os._Environ) -> dict:
     if not site:
         raise BootstrapError("not an owned bootstrap site")
     suffix = site[1]
+    if "verify-deployments" in value["operations"]:
+        from .provider_verification import validate_contract
+        if value["operations"] != ["verify-deployments"] or value["packages"]:
+            raise BootstrapError("provider verification must be isolated and cannot carry deployment packages")
+        validate_contract(value["provider_verification"], suffix)
     if "probe-source" in value["operations"]:
         probe = value.get("source_probe", {})
         if (value["operations"] != ["probe-source"] or value["packages"]
@@ -137,6 +150,9 @@ def load_manifest(path: Path, environment: dict | os._Environ) -> dict:
     if "deploy-preflight" in value["operations"]:
         if value["operations"] != ["deploy-preflight"] or {p["service"] for p in packages} != {"worker-preflight"}:
             raise BootstrapError("preflight deployment must be isolated to its one worker package")
+    if "deploy-worker" in value["operations"]:
+        if value["operations"] != ["deploy-worker"] or {p["service"] for p in packages} != {"worker"}:
+            raise BootstrapError("worker-only deployment must be isolated to its one runtime worker package")
     for package in packages:
         service = package["service"]
         if (set(package) != {"service", "file", "sha256", "scm_host"}
@@ -156,14 +172,19 @@ class Journal:
         self.data = json.loads(path.read_text("utf-8")) if path.exists() else {}
 
     def save(self, key: str, value: dict) -> None:
-        self.data[key] = value
+        updated = {**self.data, key: value}
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        staging = self.path.with_suffix(".new")
-        with staging.open("w", encoding="utf-8") as stream:
-            json.dump(self.data, stream, sort_keys=True)
-            stream.flush()
-            os.fsync(stream.fileno())
-        staging.replace(self.path)
+        staging = self.path.with_name(f"{self.path.name}.{uuid4().hex}.new")
+        stream = staging.open("x", encoding="utf-8")
+        try:
+            with stream:
+                json.dump(updated, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            staging.replace(self.path)
+        finally:
+            staging.unlink(missing_ok=True)
+        self.data = updated
 
 
 def _auth(credential, scope: str) -> dict:
@@ -482,19 +503,34 @@ def _run_locked(root: Path, state: Path) -> dict:
     identity = {"sha256": sha256((root / "bootstrap-manifest.json").read_bytes()).hexdigest()}
     if journal.data.get("manifest", identity) != identity:
         raise BootstrapError("deployment ID is already bound to a different manifest")
-    journal.save("manifest", identity)
     attempt = str(UUID(os.environ["ITOPS_BOOTSTRAP_ATTEMPT_ID"]))
+    if (manifest["operations"] == ["verify-deployments"]
+            and "verify-deployments" in journal.data):
+        raise BootstrapError("provider verification cannot rerun; new explicit manifest/attempt required")
     if (manifest["operations"] == ["probe-source"]
             and journal.data.get("probe-source", {}).get("state") == "complete"):
-        journal.data["attempt"] = {"id": attempt}
-        journal.save("bootstrap", {"state": "failed", "reason": "source proof requires a new approval/deployment ID"})
         raise BootstrapError("completed source proof requires a new approval/deployment ID")
-    journal.save("attempt", {"id": attempt})
     if journal.data.get("bootstrap", {}).get("state") == "complete":
         return journal.data["bootstrap"]
+    # File locks may be local to a container's shared-home mount. This claim
+    # survives restarts and blocks duplicate execution before any journal write.
+    state.mkdir(parents=True, exist_ok=True)
+    claim = state / f"{manifest['deployment_id']}.claim"
+    try:
+        stream = claim.open("x", encoding="utf-8")
+    except FileExistsError as exc:
+        raise BootstrapClaimed("bootstrap execution already claimed; explicit reconciliation required") from exc
+    with stream:
+        json.dump({"manifest_sha256": identity["sha256"], "attempt_id": attempt}, stream, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    journal.save("manifest", identity)
+    journal.save("attempt", {"id": attempt})
     journal.save("bootstrap", {"state": "running"})
     private_evidence = {}
-    for host in manifest["private_hosts"]:
+    hosts = (sorted(target["scm_host"] for target in manifest["provider_verification"]["targets"].values())
+             if manifest["operations"] == ["verify-deployments"] else manifest["private_hosts"])
+    for host in hosts:
         private_evidence[host] = (private_dns(host, port=1433)
                                   if host == manifest["sql_server"] else private_tls(host))
     journal.save("private-connectivity", {"state": "complete", "addresses": private_evidence,
@@ -526,6 +562,9 @@ def _run_locked(root: Path, state: Path) -> dict:
                 receipt = initialize_search(manifest, credential, client)
             elif operation == "probe-source":
                 receipt = probe_source(manifest, credential, client)
+            elif operation == "verify-deployments":
+                from .provider_verification import verify
+                receipt = verify(manifest, credential, client, journal, identity["sha256"], attempt)
             else:
                 receipt = {"state": "complete", "packages": [
                     deploy_function(package, root, credential, client, journal) for package in manifest["packages"]
@@ -556,12 +595,21 @@ def main() -> None:
     except Exception as exc:
         # SDK exception messages can contain service payloads; don't log them.
         failure = {"state": "failed", "error_type": type(exc).__name__}
+        failure["frames"] = [
+            {"module": frame.f_globals.get("__name__", ""), "line": line}
+            for frame, line in traceback.walk_tb(exc.__traceback__)
+        ][-8:]
+        if isinstance(exc, OSError):
+            failure["io_errno"] = exc.errno
+            known_files = {"bootstrap-manifest.json", "execution.lock", "cacert.pem"}
+            filename = Path(exc.filename).name if isinstance(exc.filename, str) else None
+            failure["io_file"] = filename if filename in known_files else "other"
         if isinstance(exc, (BootstrapError, MigrationError)):
             failure["reason"] = str(exc)
         elif type(exc).__module__.startswith("mssql_python."):
             failure["sql_diagnostics"] = sql_failure_metadata(exc)
         try:
-            if isinstance(exc.__cause__, BlockingIOError):
+            if isinstance(exc, BootstrapClaimed) or isinstance(exc.__cause__, BlockingIOError):
                 raise ValueError("do not overwrite another process journal")
             manifest = load_manifest(ROOT / "bootstrap-manifest.json", os.environ)
             deployment_id = str(UUID(manifest["deployment_id"]))

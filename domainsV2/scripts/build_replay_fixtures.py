@@ -24,6 +24,7 @@ sys.path.insert(0, str(KIT))
 
 from energy_domains_v2 import events, inventory, monitoring, replay
 from energy_domains_v2 import inventory_details, monitoring_details, monitoring_selection
+from energy_domains_v2 import authored_midstream_compressor as compressor
 from energy_domains_v2.contracts import SURFACES, domain_for
 
 PHASES = 3
@@ -149,6 +150,30 @@ def selected_identities(surface, sequences, focus):
     return selected, proof, coverage_minimum
 
 
+def midstream_identities(sequences):
+    """Preserve every legacy row/index; append the separately authored gas asset."""
+    legacy = {"sequences": {
+        scenario: [{"anchor": frame["anchor"],
+                    "observations": [frame["rows"][key] for key in compressor.LEGACY_IDENTITIES]}
+                   for frame in frames]
+        for scenario, frames in sequences.items() if scenario != compressor.SCENARIO["id"]
+    }}
+    if hashlib.sha256(replay._encoded(legacy)).hexdigest() != compressor.LEGACY_OBSERVATIONS_SHA256:
+        raise ValueError("Accepted Midstream liquid observations changed")
+    appended = [replay._identity(row) for row in compressor.observations(0, AT)]
+    selected = list(compressor.LEGACY_IDENTITIES) + appended
+    proof = {
+        scenario: [[key for key in selected
+                    if signature(frame["rows"][key]) != signature(sequences["normal"][phase]["rows"][key])]
+                   for phase, frame in enumerate(frames)]
+        for scenario, frames in sequences.items() if scenario != "normal"
+    }
+    if len(selected) != replay.IDENTITY_CAPS["midstream"] or any(
+            not keys for phases in proof.values() for keys in phases):
+        raise ValueError("Midstream authored extension lacks bounded anomaly coverage")
+    return selected, proof, 4
+
+
 @contextmanager
 def downstream_source():
     """Require the reviewed source, without copying or modifying its files."""
@@ -167,10 +192,14 @@ def build():
         adapter = inventory if surface.endswith("-inventory") else monitoring
         opening = adapter.initial_model(surface, 42)
         choices = adapter.scenarios(surface)
+        if surface == "midstream":
+            choices.append(deepcopy(compressor.SCENARIO))
         sequences = {}
         snapshots = {}
         for scenario in ["normal", *(item["id"] for item in choices)]:
-            model = opening if scenario == "normal" else adapter.apply_action(surface, opening, "inject", scenario)
+            compressor_only = surface == "midstream" and scenario == compressor.SCENARIO["id"]
+            model = opening if scenario == "normal" or compressor_only else adapter.apply_action(
+                surface, opening, "inject", scenario)
             frames = []
             entries = []
             for phase in range(PHASES):
@@ -190,6 +219,10 @@ def build():
                         return [normalize(item) for item in value]
                     return value
                 snapshot = normalize(snapshot)
+                if surface == "midstream":
+                    extra = compressor.observations(phase, anchor, degraded=compressor_only)
+                    frame["observations"].extend(extra)
+                    snapshot["standalone_compressor"] = compressor.snapshot(extra)
                 if surface.endswith("-inventory"):
                     snapshot["inventory"]["stock_note"] += " " + replay.BASELINE_DEFINITION
                 entries.append(write_fixture(
@@ -201,7 +234,9 @@ def build():
                 frames.append({"anchor": anchor, "rows": rows})
             sequences[scenario] = frames
             snapshots[scenario] = entries
-        identities, proof, minimum = selected_identities(surface, sequences, opening.get("focus"))
+        identities, proof, minimum = (
+            midstream_identities(sequences) if surface == "midstream"
+            else selected_identities(surface, sequences, opening.get("focus")))
         if not surface.endswith("-inventory"):
             contexts = {key: sequences["normal"][0]["rows"][key]["context"] for key in identities}
             for scenario, frames in sequences.items():
@@ -238,7 +273,18 @@ def build():
                 surface, [baseline_rows[key] for key in identities], list(baseline_rows.values()))
             manifest["surfaces"][surface]["selection_policy"] = (
                 "fixed_coverage_then_source_backed_companions_v1")
+            if surface == "midstream":
+                manifest["surfaces"][surface]["selection_policy"] = (
+                    "frozen_legacy_ten_then_authored_standalone_compressor_four_v1")
+                manifest["surfaces"][surface]["selection_details"]["extension"] = {
+                    "source": compressor.SOURCE, "identity_cap": 14,
+                    "legacy_identity_count": 10, "appended_identity_count": 4,
+                    "legacy_observations_sha256": compressor.LEGACY_OBSERVATIONS_SHA256,
+                    "connectivity": "no_asserted_liquid_pump_connection",
+                }
         sources = [Path(adapter.__file__)]
+        if surface == "midstream":
+            sources.append(Path(compressor.__file__))
         if not surface.endswith("-inventory"):
             sources.extend([Path(monitoring_details.__file__), Path(monitoring_selection.__file__)])
             source_domain, source_config = monitoring.CONFIGS[surface]

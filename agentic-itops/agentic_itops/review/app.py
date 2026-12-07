@@ -31,7 +31,8 @@ from .work import WorkSubmitter
 
 
 def create_app(config=None, *, repository: ReviewRepository, work_submitter: WorkSubmitter | None = None, entitlements=None,
-               source_catalog=None, authenticator=None, work_advancer=None, publication_advancer=None):
+               source_catalog=None, authenticator=None, work_advancer=None, publication_advancer=None,
+               stage_diagnostics=None, domain_scopes=None, domain_entitlements=None):
     app = Flask(__name__)
     app.config.update(
         MAX_CONTENT_LENGTH=2_000_000, SESSION_COOKIE_SECURE=True,
@@ -70,6 +71,11 @@ def create_app(config=None, *, repository: ReviewRepository, work_submitter: Wor
         for pair in pairs:
             require(len(pair) == 3 or sum(key[:2] == pair for key in catalog) <= 1,
                     "multi-domain catalog requires domain-specific entitlements")
+    domain_scopes = dict(domain_scopes or {})
+    domain_entitlements = {oid: frozenset(tuple(key) for key in keys)
+                           for oid, keys in (domain_entitlements or {}).items()}
+    require(all(len(key) == 2 and "*" not in key and key in domain_scopes
+                for keys in domain_entitlements.values() for key in keys), "explicit domain scopes required")
     app.extensions["review_repository"] = repository
     app.extensions["review_work_submitter"] = work_submitter
 
@@ -81,7 +87,9 @@ def create_app(config=None, *, repository: ReviewRepository, work_submitter: Wor
         pair = (value.get("producer_key"), value.get("run_id"))
         key = (*pair, value.get("domain"))
         if pair not in g.scopes and key not in g.scopes:
-            return False
+            domain = (value.get("producer_key"), value.get("domain"))
+            return (domain in g.domain_scopes
+                    and set(value.get("surfaces", ())).issubset(domain_scopes[domain]["surfaces"]))
         if catalog:
             permitted = catalog.get(key)
             return permitted is not None and set(value.get("surfaces", ())).issubset(permitted["surfaces"])
@@ -106,7 +114,7 @@ def create_app(config=None, *, repository: ReviewRepository, work_submitter: Wor
         return resolved
 
     def visible_incidents():
-        return [item for item in repository.list_incidents({pair[:2] for pair in g.scopes})
+        return [item for item in repository.list_incidents({pair[:2] for pair in g.scopes}, g.domain_scopes)
                 if allowed(item["result"]["source"])]
 
     def role_check(*roles):
@@ -132,6 +140,7 @@ def create_app(config=None, *, repository: ReviewRepository, work_submitter: Wor
                 "invalid authentication", 401)
         role_check(*ROLES)
         g.scopes = scopes.get(g.principal.oid, frozenset())
+        g.domain_scopes = domain_entitlements.get(g.principal.oid, frozenset())
         if request.method not in {"GET", "HEAD", "OPTIONS"} and g.principal.method != "bearer":
             require(request.headers.get("Origin") == origin, "origin forbidden", 403)
             require(session.get("csrf_oid") == g.principal.oid, "CSRF identity mismatch", 403)
@@ -218,6 +227,7 @@ def create_app(config=None, *, repository: ReviewRepository, work_submitter: Wor
         return render_template(
             "dashboard.html", incidents=visible_incidents(), detail=detail,
             agents=AGENTS, roles=g.principal.roles, csrf_token=session["csrf"],
+            stage_diagnostics_available=stage_diagnostics is not None,
             sources=[value for value in catalog.values() if allowed(value)],
             work_available=work_submitter is not None, advance_available=work_advancer is not None,
             publication_advance_available=publication_advancer is not None,
@@ -463,10 +473,27 @@ def create_app(config=None, *, repository: ReviewRepository, work_submitter: Wor
         return jsonify({**work_advancer.budget(job_id),
                         "failure_diagnostic": failure_diagnostic(value)})
 
+    @app.get("/job-stages/<job_id>")
+    @authorized("Operator")
+    def job_stages(job_id):
+        require(re.fullmatch(r"[a-f0-9]{64}", job_id), "exact model workflow job ID required")
+        require(set(request.args) <= {"root_job_id"}, "unknown query field")
+        require(work_submitter is not None and stage_diagnostics is not None,
+                "private stage diagnostics unavailable", 503)
+        value = work_submitter.get_job(job_id)
+        require(isinstance(value, dict), "job not found", 404)
+        authorized_source = scoped_job_source(job_id, value)
+        require(value.get("kind") in {"reasoning", "postmortem", "hygiene"},
+                "stage diagnostics require a model workflow job", 409)
+        return jsonify(stage_diagnostics(job_id, authorized_source))
+
     @app.get("/job-readiness/<job_id>")
     @authorized("Operator")
     def job_readiness(job_id):
         scoped_diagnostic_job(job_id)
-        return jsonify(work_advancer.readiness(job_id))
+        from .contracts import digest
+        return jsonify({**work_advancer.readiness(job_id),
+                        "review_context": {"version": "authenticated-review-readiness-v1",
+                                           "actor_oid_sha256": digest(g.principal.oid)}})
 
     return app

@@ -1,0 +1,20 @@
+{
+  "execution_allowed": false,
+  "live_acceptance": false,
+  "plan_sha256": "7e8a46c5af3320074705f8f48cf9012d9ea963ff4cb2fc2de1ade607bf4e1b07",
+  "portfolio_sha256": "99ca3b33c7e97b06f3855c193571b5fbba0256c697aec4aee56f4315e8fac6ba",
+  "project_endpoint": "https://ai-agentic-itops-us93-gcjgvzpp44b4i.services.ai.azure.com/api/projects/agentic-itops-us93-project",
+  "schema_version": 1,
+  "status": "registered_and_read_back",
+  "versions": {
+    "alert-hygiene": "5",
+    "incident-comms": "5",
+    "industry-signal-pack": "5",
+    "ops-orchestrator": "8",
+    "postmortem-drafter": "5",
+    "rca-investigator": "5",
+    "remediation-planner": "5",
+    "runbook-memory": "5",
+    "triage-dedup": "5"
+  }
+}

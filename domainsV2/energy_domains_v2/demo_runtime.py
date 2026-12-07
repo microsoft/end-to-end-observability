@@ -23,12 +23,15 @@ import threading
 import uuid
 
 from . import events
-from .contracts import SURFACES, domain_for
+from .contracts import SURFACES, REPLAY_IDENTITY_CAPS, domain_for
 from .runtime import Backpressure, CommandConflict, _date
 from .transport import DeliveryError, StoreConflict, StoreUnavailable
 
 LOG = logging.getLogger("energy_domains_v2")
 STATE_KEY = "demo-session-v2"
+# Continuous synthetic baseline for reactive-watch trials; daily_limit still bounds bytes.
+MAX_SESSION_SECONDS = 86400
+RUN_SEGMENT_SECONDS = 7200
 
 
 class DemoRuntime:
@@ -168,12 +171,28 @@ class DemoRuntime:
         if state["running"] and now >= _date(state["deadline"]):
             state.update(running=False, phase="stopped", next_at=None)
             self._audit(state, "complete", None, now, control=True)
+        elif state["running"] and state.get("segment_until") and now >= _date(state["segment_until"]):
+            self._rotate(state, now)
+
+    def _rotate(self, state, now):
+        # Long sessions publish consecutive runs of at most RUN_SEGMENT_SECONDS so the
+        # consuming watch (max run span 7200s) keeps evaluating 24/7.
+        state.update(session_id=str(uuid.uuid4()), phase="warming", started_at=now.isoformat(),
+            warmup_until=(now + timedelta(seconds=self.warmup)).isoformat(),
+            segment_until=min(_date(state["deadline"]),
+                              now + timedelta(seconds=RUN_SEGMENT_SECONDS)).isoformat(),
+            next_at=now.isoformat(),
+            models={s: self.replay.initial_model(s, 42) for s in state["selected_surfaces"]},
+            surface_steps={s: 0 for s in state["selected_surfaces"]}, anomalies={}, ready=False,
+            readiness={"ready": False, "status": "pending", "checked_at": None, "surfaces": []},
+            baseline_readiness=None, next_check=None)
+        self._audit(state, "rotate", None, now, control=True)
 
     def session_command(self, action, *, key, surfaces=None, duration_seconds=7200):
         if not isinstance(action, str) or action not in {"prepare", "stop", "retry_delivery"}:
             raise ValueError("Unsupported demo session command")
-        if type(duration_seconds) is not int or not 600 <= duration_seconds <= 7200:
-            raise ValueError("Session duration must be between 600 and 7200 seconds, including warmup")
+        if type(duration_seconds) is not int or not 600 <= duration_seconds <= MAX_SESSION_SECONDS:
+            raise ValueError("Session duration must be between 600 and 86400 seconds, including warmup")
         if surfaces is not None and action != "prepare":
             raise ValueError("Only prepare accepts surfaces")
         selected = list(SURFACES) if surfaces is None else surfaces
@@ -199,6 +218,8 @@ class DemoRuntime:
                     selected_surfaces=selected, started_at=now.isoformat(),
                     warmup_until=(now + timedelta(seconds=self.warmup)).isoformat(),
                     deadline=(now + timedelta(seconds=duration_seconds)).isoformat(),
+                    segment_until=((now + timedelta(seconds=RUN_SEGMENT_SECONDS)).isoformat()
+                                   if duration_seconds > RUN_SEGMENT_SECONDS else None),
                     next_at=now.isoformat(), models=models,
                     surface_steps={s: 0 for s in selected}, anomalies={}, ready=False,
                     readiness={"ready": False, "status": "pending", "checked_at": None,
@@ -368,8 +389,8 @@ class DemoRuntime:
                     del state["anomalies"][surface]
                 frame = self.replay.sample(surface, deepcopy(state["models"][surface]),
                                            state["surface_steps"][surface], now.isoformat())
-                if not 1 <= len(frame["observations"]) <= 10:
-                    raise ValueError("Replay must produce one to ten observations per surface")
+                if not 1 <= len(frame["observations"]) <= REPLAY_IDENTITY_CAPS[surface]:
+                    raise ValueError("Replay exceeds its surface observation bound")
                 envelope = {"run_id": state["session_id"], "sequence": state["sequence"], "surface": surface}
                 rows.extend(events.observations(frame, envelope, domain_for(surface), now.isoformat()))
                 state["sequence"] += 1

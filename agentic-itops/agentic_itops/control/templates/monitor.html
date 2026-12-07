@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Monitor{% endblock %}
+{% block body %}
+<header class="page"><span class="pico">📊</span><div><h1>Monitor</h1><p>Pipeline health: telemetry source, reactive watches, worker budget and Q&amp;A spend.</p></div></header>
+{% set src = snap.source %}{% set b = snap.budget %}
+<section class="kpis">
+  <div class="kpi {{ 'k-green' if src and src.ready else 'k-orange' }}"><label>Telemetry source</label>
+    <strong>{{ (src.phase or ('ready' if src.ready else 'not ready'))|title if src else 'Unavailable' }}</strong>
+    <small>{% if src and src.session_id %}session {{ src.session_id[:8] }}{% elif not snap.simulator_configured %}simulator origin not configured{% else %}simulator not reachable ({{ (snap.errors or {}).get('simulator', 'unknown') }}){% endif %}</small></div>
+  {% for w in snap.watches[:2] %}
+  <div class="kpi {{ 'k-blue' if w.status and w.status.current_execution_authorized else 'k-orange' }}"><label>{{ 'Pump' if 'compressor' not in w.watch_id else 'Compressor' }} watch</label>
+    <strong>{{ ('Armed' if w.status.current_execution_authorized else ('Watching' if w.status.current_admission_authorized else 'Off')) if w.status else 'Unavailable' }}</strong>
+    <small>{% if w.status %}{% for k, v in (w.status.counts or {}).items() %}{{ v }} {{ k }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}worker status unavailable{% endif %}</small></div>
+  {% endfor %}
+  <div class="kpi k-purple"><label>Worker AI budget</label>
+    <strong>{{ ('$%.2f'|format(b.spent_usd)) if b else '—' }}</strong><small>{{ ('of $%.0f this month'|format(b.cap_usd)) if b else 'budget status unavailable' }}</small></div>
+</section>
+
+<section class="grid-2-1">
+  <div class="panel"><div class="ph"><span class="pico sm">🧪</span><div><h2>Recent reactive runs</h2><small>Straight from the worker</small></div></div>
+    <table class="tbl"><tr><th>Watch</th><th>Started</th><th>Finished</th><th>State</th><th>Model calls</th></tr>
+    {% for w in snap.watches %}{% for r in w.runs %}
+      <tr><td>{{ 'compressor' if 'compressor' in w.watch_id else 'pump' }}</td><td>{{ (r.created_at or '')[:16]|replace('T', ' ') }}</td><td>{{ (r.finished_at or '—')[:16]|replace('T', ' ') }}</td>
+        <td><span class="pill st-{{ r.state }}">{{ r.state }}</span>{% if r.error %} <small>{{ r.error }}</small>{% endif %}</td><td>{{ r.call_count or '—' }}</td></tr>
+    {% endfor %}{% else %}<tr><td colspan="5" class="empty">Worker not reachable.</td></tr>{% endfor %}
+    </table></div>
+  <div class="panel"><div class="ph"><span class="pico sm">💬</span><div><h2>Ask-the-orchestrator budget</h2><small>Separate from the worker budget</small></div></div>
+    <div class="stat"><label>SPENT THIS MONTH</label><strong>${{ '%.4f'|format(qa.spent_usd) }}</strong></div>
+    <svg class="bar" viewBox="0 0 100 6" preserveAspectRatio="none"><rect class="bg" width="100" height="6" rx="3"/><rect class="fg a-ops-orchestrator" width="{{ [100 * qa.spent_usd / qa.cap_usd, 100]|min if qa.cap_usd else 0 }}" height="6" rx="3"/></svg>
+    <ul class="summary"><li>Monthly cap<b>${{ '%.0f'|format(qa.cap_usd) }}</b></li><li>Questions today<b>{{ qa.today }} / {{ qa.daily_limit }}</b></li><li>Answered this month<b>{{ qa.answered_month }}</b></li></ul>
+  </div>
+</section>
+{% endblock %}

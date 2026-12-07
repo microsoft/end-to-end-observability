@@ -27,7 +27,8 @@ from urllib.parse import unquote, urlsplit
 import yaml
 
 from .portfolio_schemas import (
-    CONTRACT_VERSION, INDUSTRIES, PortfolioError, output_schema, validate_schema,
+    CONTRACT_VERSION, CONTRACT_VERSIONS, LEGACY_CONTRACT_VERSION, INDUSTRIES,
+    PortfolioError, output_schema, validate_schema,
 )
 
 
@@ -417,6 +418,7 @@ def _compile_sources(root: str | Path) -> CompiledPortfolio:
         return source
 
     manifests = []
+    contract_version = None
     requirements: dict[str, dict] = {}
     for folder, name in AGENT_FOLDERS.items():
         directory = (agents_root / folder).resolve()
@@ -425,7 +427,11 @@ def _compile_sources(root: str | Path) -> CompiledPortfolio:
         _keys(manifest, {
             "name", "display_name", "model", "temperature", "top_p", "description", "tools",
             "instructions_file", "identity", "output_schema",
-        }, folder, {"connected_agents", "parameters"})
+        }, folder, {"connected_agents", "parameters", "output_contract_version"})
+        version = manifest.get("output_contract_version", LEGACY_CONTRACT_VERSION)
+        if version not in CONTRACT_VERSIONS or contract_version not in (None, version):
+            raise PortfolioError("all nine sources must declare one supported output contract version")
+        contract_version = version
         if manifest["name"] != name:
             raise PortfolioError(f"{folder}: expected exact name {name}")
         for field in ("display_name", "model", "description"):
@@ -455,8 +461,8 @@ def _compile_sources(root: str | Path) -> CompiledPortfolio:
         elif "parameters" in manifest:
             raise PortfolioError(f"{name}: unsupported parameters")
         validate_schema(manifest["output_schema"])
-        if manifest["output_schema"] != output_schema(name):
-            raise PortfolioError(f"{name}: output schema drift from {CONTRACT_VERSION}")
+        if manifest["output_schema"] != output_schema(name, contract_version=contract_version):
+            raise PortfolioError(f"{name}: output schema drift from {contract_version}")
         instructions_path = _path(directory, directory, manifest["instructions_file"],
                                   f"{name}.instructions_file")
         if instructions_path.stat().st_size > 200_000:
@@ -536,12 +542,12 @@ def _compile_sources(root: str | Path) -> CompiledPortfolio:
             None, (), (),
         ))
     material = {
-        "contract_version": CONTRACT_VERSION, "agents": [asdict(agent) for agent in compiled_agents],
+        "contract_version": contract_version, "agents": [asdict(agent) for agent in compiled_agents],
         "tools": [asdict(tool) for tool in compiled_tools],
         "inventory": [asdict(inventory[path]) for path in sorted(inventory)],
     }
     return CompiledPortfolio(
-        CONTRACT_VERSION, tuple(compiled_agents), tuple(compiled_tools), "{}",
+        contract_version, tuple(compiled_agents), tuple(compiled_tools), "{}",
         tuple(inventory[path] for path in sorted(inventory)), (),
         LIVE_GATES, _hash(material), mode="source_inventory",
     )

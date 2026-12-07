@@ -17,7 +17,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from agentic_itops.portfolio_schemas import INDUSTRIES, output_schema
+from agentic_itops.portfolio_schemas import CONTRACT_VERSION, INDUSTRIES, output_schema
 
 AGENTS = ROOT / "agents"
 COMMON = {
@@ -122,7 +122,8 @@ def generated_manifest(folder: str) -> dict:
     """Return the source-authoritative manifest for one of the eight generated agents."""
     spec = AGENT_SPECS[folder]
     manifest = deepcopy({
-        **COMMON, **spec, "identity": READER_IDENTITY, "output_schema": output_schema(spec["name"]),
+        **COMMON, **spec, "identity": READER_IDENTITY,
+        "output_contract_version": CONTRACT_VERSION, "output_schema": output_schema(spec["name"]),
     })
     ordered = {key: manifest[key] for key in
                ("name", "display_name", "model", "temperature", "top_p", "description")}

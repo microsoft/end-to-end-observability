@@ -25,7 +25,7 @@ from .consumer.storage_contract import EvidenceRef, IntegrityConflict
 from .consumer.worker import ConsumerWorker
 from .hosting import _required, verify_sql_native_runtime
 from .portfolio import compile_portfolio
-from .registration import RegistrationPlan, bind_registered_runtime_agents, project_endpoint
+from .registration import RegistrationPlan, bind_registered_runtime_agents, portfolio_model_decision, project_endpoint
 from .review import SqlServerReviewRepository
 from .review.contracts import ReviewError
 from .runtime import PortfolioRuntime, WorkflowContext
@@ -41,6 +41,7 @@ class RuntimeConfiguration:
     policies: tuple
     budget: BudgetLimits
     gate_policy: dict
+    document_sha256: str = ""
 
     @classmethod
     def parse(cls, value, *, allow_expired=False):
@@ -92,8 +93,11 @@ class RuntimeConfiguration:
         workspace_id = UUID(source["workspace_id"])
         if workspace_id.int == 0:
             raise ContractError("workspace customer ID cannot be a placeholder")
+        document = {**value, "detector_policies": [
+            {**raw, "allowed_quality": list(raw["allowed_quality"])} if "allowed_quality" in raw else raw
+            for raw in value["detector_policies"]]}
         return cls(scope, str(workspace_id), retained_until, tuple(policies),
-                   budget, strict_json(canonical(value["gate_policy"])))
+                   budget, strict_json(canonical(value["gate_policy"])), digest(document))
 
 
 def _document(environment, name, root):
@@ -154,12 +158,15 @@ def _authorized_scope(active, payload, archives=()):
     raise ContractError("job differs from configured non-operational source/run")
 
 
-def _identity(environment):
+def _identity(environment, *, read_timeout=5):
     from azure.identity import ManagedIdentityCredential
+    if type(read_timeout) is not int or not 1 <= read_timeout <= 30:
+        raise ContractError("managed identity read timeout must be bounded to 1-30 seconds")
     client_id = str(UUID(_required(environment, "AZURE_CLIENT_ID")))
     if UUID(client_id).int == 0:
         raise ContractError("explicit nonzero user-assigned identity required")
-    return ManagedIdentityCredential(client_id=client_id, retry_total=0, connection_timeout=5, read_timeout=5)
+    return ManagedIdentityCredential(
+        client_id=client_id, retry_total=0, connection_timeout=5, read_timeout=read_timeout)
 
 
 def _evidence(environment, credential):
@@ -427,27 +434,47 @@ class WorkerBudgetDiagnostics:
 
 
 class WorkerDependencyReadiness:
-    def __init__(self, scope, store, auth, evidence, search_probe, projection_probe):
+    def __init__(self, scope, store, auth, evidence, search_probe, projection_probe, *,
+                 configuration_fingerprints, running_build=None, stage_schema_probe=None):
         self.scope, self.store, self.auth = scope, store, auth
         self.evidence, self.search_probe = evidence, search_probe
         self.projection_probe = projection_probe
+        self.configuration_fingerprints = strict_json(canonical(configuration_fingerprints))
+        self.running_build = running_build
+        self.stage_schema_probe = stage_schema_probe
 
     def read(self, headers, job_id):
         job = _diagnostic_job(self.scope, self.store, self.auth, headers, job_id)
         if "candidate_evidence" not in job["payload"] or "incident_id" not in job["payload"]:
             raise ContractError("readiness requires a prepared candidate-bearing model job")
         reference = EvidenceRef(**job["payload"]["candidate_evidence"])
-        candidate = strict_json(self.evidence.read(reference))
+        from .consumer.evidence import verify
+        from .readiness import candidate_fingerprint, validate_configuration_fingerprints
+        candidate = strict_json(verify(self.evidence.read(reference), reference))
         source = candidate["source"]
         if (source["producer_key"] != self.scope.producer.key or source["run_id"] != self.scope.run_id
                 or candidate["incident_id"] != job["payload"]["incident_id"]
                 or any(candidate.get(key) != value for key, value in OVERLAY.items())):
             raise ContractError("readiness evidence differs from the authorized job")
+        if self.stage_schema_probe is not None:
+            self.stage_schema_probe()
         projection = self.projection_probe()
         search = self.search_probe()
-        return {"job_id": job_id, "status": "verified", "sql_job_readable": True,
-                "candidate_evidence_sha256": reference.sha256, "search": search,
-                "projection": projection, **OVERLAY}
+        configuration = {**self.configuration_fingerprints,
+                         "observed_at_utc": datetime.now(timezone.utc).isoformat()}
+        validate_configuration_fingerprints(configuration)
+        result = {"job_id": job_id, "status": "verified", "sql_job_readable": True,
+                  "candidate_evidence_sha256": reference.sha256, "search": search,
+                  "candidate_content": candidate_fingerprint(candidate),
+                  "runtime_configuration": configuration,
+                  "projection": projection, **OVERLAY}
+        if self.running_build is not None:
+            from .readiness import READINESS_VERSION, validate_build_readiness
+            build = self.running_build()
+            result.update(readiness_version=READINESS_VERSION, running_build=build,
+                          status="verified" if build["state"] == "verified" else "build_unverified")
+            validate_build_readiness(result)
+        return result
 
 
 def create_worker_dependency_readiness(environment=None, *, root=None):
@@ -456,6 +483,12 @@ def create_worker_dependency_readiness(environment=None, *, root=None):
     environment = os.environ if environment is None else environment
     root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
     config, _, credential, _, store, auth, evidence = _common(environment, root)
+    from .readiness import configuration_fingerprints
+    fingerprints = configuration_fingerprints(
+        config.document_sha256, config.budget,
+        strict_json(_required(environment, "ITOPS_EMBEDDING_BUDGET_JSON")),
+        strict_json(environment["ITOPS_OPERATOR_INVESTIGATION_APPROVAL_JSON"])
+        if "ITOPS_OPERATOR_INVESTIGATION_APPROVAL_JSON" in environment else None, config.scope)
     settings = replace(SearchServiceSettings.from_environment(environment), timeout_seconds=10)
     if settings.allowed_sources != frozenset({(config.scope.producer.key, config.scope.run_id)}):
         raise ContractError("readiness Search scopes differ from the configured source")
@@ -477,7 +510,13 @@ def create_worker_dependency_readiness(environment=None, *, root=None):
             return RemoteResultProjector(
                 origin, audience, credential, client, token_scope=token_scope).probe()
 
-    return WorkerDependencyReadiness(config.scope, store, auth, evidence, search_probe, projection_probe)
+    from .release_identity import running_build_diagnostic
+    from .stage_journal import StageJournal
+    return WorkerDependencyReadiness(
+        config.scope, store, auth, evidence, search_probe, projection_probe,
+        configuration_fingerprints=fingerprints,
+        stage_schema_probe=StageJournal(store, evidence).check_schema,
+        running_build=lambda: running_build_diagnostic(service="worker", root=root))
 
 
 def create_worker_budget_diagnostics(environment=None, *, root=None):
@@ -507,13 +546,16 @@ def create_worker_service(environment=None, *, search_factory=None, root=None):
         validate_detector_configuration(investigation_approval, config.scope, config.policies)
     if config.budget.usage_mode != embedding_limits.usage_mode:
         raise ContractError("runtime chat and embedding usage modes must match")
+    from .release_identity import build_admission_guard
+    before_paid_call = build_admission_guard(investigation_approval, root=root, required=True)
     authorization = usage_authorization(config.budget, investigation_approval, "chat")
     usage_authorization(embedding_limits, investigation_approval, "embedding")
     plan = RegistrationPlan(canonical(_document(environment, "ITOPS_REGISTRATION_PLAN_PATH", root)).decode())
     endpoint = project_endpoint(_required(environment, "ITOPS_PROJECT_ENDPOINT"))
     if (plan.document["project_endpoint"] != endpoint or plan.document["sampling"] != "model_defaults"
-            or plan.document["model_deployment"] != "gpt-5-6-luna"):
-        raise ContractError("registration must match this exact project and approved Luna model defaults")
+            or portfolio_model_decision(plan.document["model_deployment"], config.budget) != "approved"):
+        raise ContractError("registration must match this exact project, model defaults and an approved "
+                            "portfolio deployment whose rate floor the runtime budget meets")
     agents = bind_registered_runtime_agents(
         portfolio, plan, _document(environment, "ITOPS_REGISTRATION_RECEIPT_PATH", root))
     amendment = None
@@ -544,11 +586,15 @@ def create_worker_service(environment=None, *, search_factory=None, root=None):
     search = search_factory(environment, credential, repository, config, bindings["search"]["search_knowledge"])
     if not callable(search) or not callable(getattr(search, "guard", None)):
         raise ContractError("Search adapter requires retrieval and independent eligibility guard")
+    def checked_search(*args, **kwargs):
+        before_paid_call()
+        return search(*args, **kwargs)
+    checked_search.guard = search.guard
     backend = TrustedDispatch(portfolio, RemoteEvidenceTools(
         tools_origin, tools_audience, credential, client, evidence,
-        token_scope=_required(environment, "ITOPS_TOOLS_TOKEN_SCOPE")), search)
+        token_scope=_required(environment, "ITOPS_TOOLS_TOKEN_SCOPE")), checked_search)
     runtime = PortfolioRuntime(agents, transport, ledger, evidence, config.gate_policy, backend,
-                               knowledge_guard=search.guard)
+                               knowledge_guard=search.guard, before_paid_call=before_paid_call)
     from .service_projection import RemoteResultProjector
     projector = RemoteResultProjector(
         _required(environment, "ITOPS_REVIEW_ORIGIN"), _required(environment, "ITOPS_PROJECTION_AUDIENCE"),
@@ -557,7 +603,7 @@ def create_worker_service(environment=None, *, search_factory=None, root=None):
     jobs = ApplicationJobs(store, evidence, ApplicationResults(store), repository, runtime,
                            config.scope, config.retained_until, projector=projector,
                            investigation_approval=investigation_approval, detector_policies=config.policies,
-                           replacement_accounting=replacement_accounting)
+                           replacement_accounting=replacement_accounting, before_paid_call=before_paid_call)
     reader = LogsReader(config.scope.producer, config.workspace_id, AzureLogsTransport(credential, client))
     worker = ConsumerWorker(
         store, evidence, reader, {config.scope.run_id: config.scope}, list(config.policies), uuid4().hex,

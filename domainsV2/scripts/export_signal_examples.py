@@ -39,6 +39,8 @@ def example_bytes():
             payload = row["Payload"]
             value_key = "quantity" if row["Portal"] == "inventory" else "value"
             kinds = [("surface", surface)]
+            if surface == "midstream" and row["Context"].get("asset_type") == "gas_compressor":
+                kinds.append(("midstream_compressor_measurement", payload["measurement"]))
             if value_key in payload:
                 value = payload[value_key]
                 if value is None:

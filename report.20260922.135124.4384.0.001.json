@@ -1,0 +1,923 @@
+
+{
+  "header": {
+    "reportVersion": 5,
+    "event": "Allocation failed - JavaScript heap out of memory",
+    "trigger": "OOMError",
+    "filename": "report.20260922.135124.4384.0.001.json",
+    "dumpEventTime": "2026-09-22T13:51:24Z",
+    "dumpEventTimeStamp": "1790099484236",
+    "processId": 4384,
+    "threadId": 0,
+    "cwd": "C:\\Users\\shumwilkin\\end-to-end-observability",
+    "commandLine": [
+      "C:\\Users\\shumwilkin\\AppData\\Roaming\\npm\\node_modules\\@github\\copilot\\node_modules\\@github\\copilot-win32-x64\\copilot.exe",
+      "--no-warnings",
+      "--report-on-fatalerror",
+      "--optimize-for-size",
+      "--expose-gc",
+      "--no-maglev",
+      "--no-sparkplug",
+      "C:\\Users\\shumwilkin\\AppData\\Roaming\\npm\\node_modules\\@github\\copilot\\node_modules\\@github\\copilot-win32-x64\\copilot.exe",
+      "--yolo"
+    ],
+    "nodejsVersion": "v24.20.0",
+    "wordSize": 64,
+    "arch": "x64",
+    "platform": "win32",
+    "componentVersions": {
+      "acorn": "8.18.0",
+      "ada": "4.0.0",
+      "amaro": "1.1.11",
+      "ares": "1.34.8",
+      "brotli": "1.2.0",
+      "cldr": "48.0",
+      "icu": "78.3",
+      "llhttp": "9.4.3",
+      "merve": "1.2.2",
+      "modules": "137",
+      "napi": "10",
+      "nbytes": "0.1.4",
+      "ncrypto": "0.0.1",
+      "nghttp2": "1.70.0",
+      "nghttp3": "",
+      "ngtcp2": "",
+      "node": "24.20.0",
+      "openssl": "3.5.7",
+      "simdjson": "4.6.6",
+      "simdutf": "6.4.0",
+      "sqlite": "3.53.4",
+      "tz": "2026c",
+      "undici": "7.29.0",
+      "unicode": "17.0",
+      "uv": "1.52.1",
+      "uvwasi": "0.0.23",
+      "v8": "13.6.233.17-node.53",
+      "zlib": "1.3.2.1-motley-42c2f19",
+      "zstd": "1.5.7"
+    },
+    "release": {
+      "name": "node",
+      "lts": "Krypton",
+      "headersUrl": "https://nodejs.org/download/release/v24.20.0/node-v24.20.0-headers.tar.gz",
+      "sourceUrl": "https://nodejs.org/download/release/v24.20.0/node-v24.20.0.tar.gz",
+      "libUrl": "https://nodejs.org/download/release/v24.20.0/win-x64/node.lib"
+    },
+    "osName": "Windows_NT",
+    "osRelease": "10.0.26310",
+    "osVersion": "Windows 11 Enterprise",
+    "osMachine": "x86_64",
+    "cpus": [
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 89445187,
+        "nice": 0,
+        "sys": 128025703,
+        "idle": 924247015,
+        "irq": 7524640
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 55182812,
+        "nice": 0,
+        "sys": 68403453,
+        "idle": 1018131234,
+        "irq": 7051343
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 123600078,
+        "nice": 0,
+        "sys": 144992875,
+        "idle": 873124546,
+        "irq": 8732578
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 112544765,
+        "nice": 0,
+        "sys": 126151781,
+        "idle": 903020953,
+        "irq": 8014234
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 112910562,
+        "nice": 0,
+        "sys": 124331953,
+        "idle": 904474984,
+        "irq": 7821406
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 114317078,
+        "nice": 0,
+        "sys": 122989203,
+        "idle": 904411218,
+        "irq": 7666140
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 104710859,
+        "nice": 0,
+        "sys": 126818703,
+        "idle": 910187937,
+        "irq": 7488687
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 79053156,
+        "nice": 0,
+        "sys": 99311375,
+        "idle": 963352968,
+        "irq": 6970390
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 81534875,
+        "nice": 0,
+        "sys": 98708265,
+        "idle": 961474359,
+        "irq": 6842750
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 83432609,
+        "nice": 0,
+        "sys": 97291140,
+        "idle": 960993750,
+        "irq": 6714734
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 96712031,
+        "nice": 0,
+        "sys": 126855812,
+        "idle": 918149656,
+        "irq": 9773312
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 94192187,
+        "nice": 0,
+        "sys": 97922406,
+        "idle": 949602906,
+        "irq": 5213609
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 136262484,
+        "nice": 0,
+        "sys": 148213859,
+        "idle": 857241156,
+        "irq": 6857531
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 101808140,
+        "nice": 0,
+        "sys": 99073296,
+        "idle": 940836062,
+        "irq": 5839062
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 99614703,
+        "nice": 0,
+        "sys": 124559250,
+        "idle": 917543546,
+        "irq": 8164453
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 59476218,
+        "nice": 0,
+        "sys": 62376296,
+        "idle": 1019864984,
+        "irq": 4371359
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 104425375,
+        "nice": 0,
+        "sys": 108487890,
+        "idle": 928804234,
+        "irq": 6246843
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 64679718,
+        "nice": 0,
+        "sys": 57596031,
+        "idle": 1019441750,
+        "irq": 4053328
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 110040359,
+        "nice": 0,
+        "sys": 110171093,
+        "idle": 921506046,
+        "irq": 6449406
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 65720218,
+        "nice": 0,
+        "sys": 54485437,
+        "idle": 1021511843,
+        "irq": 3624000
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 62,
+        "nice": 0,
+        "sys": 152515,
+        "idle": 1141564921,
+        "irq": 60656
+      },
+      {
+        "model": "Intel(R) Core(TM) Ultra 7 165H",
+        "speed": 3072,
+        "user": 312,
+        "nice": 0,
+        "sys": 1507718,
+        "idle": 1140209468,
+        "irq": 45750
+      }
+    ],
+    "networkInterfaces": [
+      {
+        "name": "Ethernet 2",
+        "internal": false,
+        "mac": "4c:56:df:3b:4e:2a",
+        "address": "192.168.21.14",
+        "netmask": "255.255.255.0",
+        "family": "IPv4"
+      },
+      {
+        "name": "Loopback Pseudo-Interface 1",
+        "internal": true,
+        "mac": "00:00:00:00:00:00",
+        "address": "::1",
+        "netmask": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        "family": "IPv6",
+        "scopeid": 0
+      },
+      {
+        "name": "Loopback Pseudo-Interface 1",
+        "internal": true,
+        "mac": "00:00:00:00:00:00",
+        "address": "127.0.0.1",
+        "netmask": "255.0.0.0",
+        "family": "IPv4"
+      },
+      {
+        "name": "vEthernet (Default Switch)",
+        "internal": false,
+        "mac": "00:15:5d:e7:bd:c6",
+        "address": "fe80::2cf:d126:7838:2a1",
+        "netmask": "ffff:ffff:ffff:ffff::",
+        "family": "IPv6",
+        "scopeid": 26
+      },
+      {
+        "name": "vEthernet (Default Switch)",
+        "internal": false,
+        "mac": "00:15:5d:e7:bd:c6",
+        "address": "192.168.96.1",
+        "netmask": "255.255.240.0",
+        "family": "IPv4"
+      },
+      {
+        "name": "vEthernet (WSL (Hyper-V firewall))",
+        "internal": false,
+        "mac": "00:15:5d:25:0d:dc",
+        "address": "fe80::d84e:c67d:2701:45ce",
+        "netmask": "ffff:ffff:ffff:ffff::",
+        "family": "IPv6",
+        "scopeid": 63
+      },
+      {
+        "name": "vEthernet (WSL (Hyper-V firewall))",
+        "internal": false,
+        "mac": "00:15:5d:25:0d:dc",
+        "address": "172.17.80.1",
+        "netmask": "255.255.240.0",
+        "family": "IPv4"
+      }
+    ],
+    "host": "ShumWilkinLapto"
+  },
+  "javascriptStack": {
+    "message": "No stack.",
+    "stack": [
+      "Unavailable."
+    ],
+    "errorProperties": {
+    }
+  },
+  "javascriptHeap": {
+    "totalMemory": 3461885952,
+    "executableMemory": 5869568,
+    "totalCommittedMemory": 3461885952,
+    "availableMemory": 838803912,
+    "totalGlobalHandlesMemory": 602184,
+    "usedGlobalHandlesMemory": 92832,
+    "usedMemory": 3436585320,
+    "memoryLimit": 4298113024,
+    "mallocedMemory": 1451856,
+    "externalMemory": 37666035,
+    "peakMallocedMemory": 33527312,
+    "nativeContextCount": 2,
+    "detachedContextCount": 0,
+    "doesZapGarbage": 0,
+    "heapSpaces": {
+      "read_only_space": {
+        "memorySize": 0,
+        "committedMemory": 0,
+        "capacity": 0,
+        "used": 0,
+        "available": 0
+      },
+      "new_space": {
+        "memorySize": 2097152,
+        "committedMemory": 2097152,
+        "capacity": 1048512,
+        "used": 0,
+        "available": 1048512
+      },
+      "old_space": {
+        "memorySize": 3441324032,
+        "committedMemory": 3441324032,
+        "capacity": 3420281112,
+        "used": 3419801360,
+        "available": 479752
+      },
+      "code_space": {
+        "memorySize": 5242880,
+        "committedMemory": 5242880,
+        "capacity": 4641600,
+        "used": 4641600,
+        "available": 0
+      },
+      "shared_space": {
+        "memorySize": 0,
+        "committedMemory": 0,
+        "capacity": 0,
+        "used": 0,
+        "available": 0
+      },
+      "trusted_space": {
+        "memorySize": 6938624,
+        "committedMemory": 6938624,
+        "capacity": 5931432,
+        "used": 5931432,
+        "available": 0
+      },
+      "shared_trusted_space": {
+        "memorySize": 0,
+        "committedMemory": 0,
+        "capacity": 0,
+        "used": 0,
+        "available": 0
+      },
+      "new_large_object_space": {
+        "memorySize": 0,
+        "committedMemory": 0,
+        "capacity": 1048576,
+        "used": 0,
+        "available": 1048576
+      },
+      "large_object_space": {
+        "memorySize": 5255168,
+        "committedMemory": 5255168,
+        "capacity": 5188216,
+        "used": 5188216,
+        "available": 0
+      },
+      "code_large_object_space": {
+        "memorySize": 626688,
+        "committedMemory": 626688,
+        "capacity": 623744,
+        "used": 623744,
+        "available": 0
+      },
+      "shared_large_object_space": {
+        "memorySize": 0,
+        "committedMemory": 0,
+        "capacity": 0,
+        "used": 0,
+        "available": 0
+      },
+      "shared_trusted_large_object_space": {
+        "memorySize": 0,
+        "committedMemory": 0,
+        "capacity": 0,
+        "used": 0,
+        "available": 0
+      },
+      "trusted_large_object_space": {
+        "memorySize": 401408,
+        "committedMemory": 401408,
+        "capacity": 398968,
+        "used": 398968,
+        "available": 0
+      }
+    }
+  },
+  "nativeStack": [
+    {
+      "pc": "0x00007ff6cab49fb7",
+      "symbol": "class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > __cdecl node::GetAnonymousMainPath(void)+292119"
+    },
+    {
+      "pc": "0x00007ff6cab4645c",
+      "symbol": "class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > __cdecl node::GetAnonymousMainPath(void)+276924"
+    },
+    {
+      "pc": "0x00007ff6cab4c328",
+      "symbol": "class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > __cdecl node::TriggerNodeReport(class v8::Isolate * __ptr64,char const * __ptr64,char const * __ptr64,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > const & __ptr64,class v8::Local<class v8::Value>)+216"
+    },
+    {
+      "pc": "0x00007ff6cac21d57",
+      "symbol": "void __cdecl node::OnFatalError(char const * __ptr64,char const * __ptr64)+1143"
+    },
+    {
+      "pc": "0x00007ff6c9833617",
+      "symbol": "public: class v8::MaybeLocal<class v8::Object> __cdecl v8::Function::NewInstance(class v8::Local<class v8::Context>,int,class v8::Local<class v8::Value> * __ptr64 const)const __ptr64+423"
+    },
+    {
+      "pc": "0x00007ff6c9633e57",
+      "symbol": "SSL_CTX_sess_get_remove_cb+54423"
+    },
+    {
+      "pc": "0x00007ff6c9637b64",
+      "symbol": "SSL_CTX_sess_get_remove_cb+70052"
+    },
+    {
+      "pc": "0x00007ff6c9646acc",
+      "symbol": "protected: void __cdecl v8::internal::StrongRootAllocatorBase::deallocate_impl(unsigned __int64 * __ptr64,unsigned __int64) __ptr64+16604"
+    },
+    {
+      "pc": "0x00007ff6c964630b",
+      "symbol": "protected: void __cdecl v8::internal::StrongRootAllocatorBase::deallocate_impl(unsigned __int64 * __ptr64,unsigned __int64) __ptr64+14619"
+    },
+    {
+      "pc": "0x00007ff6caf4492d",
+      "symbol": "public: __cdecl node::AsyncResource::CallbackScope::CallbackScope(class node::AsyncResource * __ptr64) __ptr64+2124541"
+    },
+    {
+      "pc": "0x00007ff6c9631920",
+      "symbol": "SSL_CTX_sess_get_remove_cb+44896"
+    },
+    {
+      "pc": "0x00007ff6c96b1ca8",
+      "symbol": "public: __cdecl v8::ResourceConstraints::ResourceConstraints(void) __ptr64+70360"
+    },
+    {
+      "pc": "0x00007ff6c96b0cc2",
+      "symbol": "public: __cdecl v8::ResourceConstraints::ResourceConstraints(void) __ptr64+66290"
+    },
+    {
+      "pc": "0x0000024c7004f64d",
+      "symbol": ""
+    }
+  ],
+  "resourceUsage": {
+    "free_memory": 1956442112,
+    "total_memory": 33983225856,
+    "rss": 5717688320,
+    "available_memory": 1956438016,
+    "userCpuSeconds": 61366,
+    "kernelCpuSeconds": 26256.1,
+    "cpuConsumptionPercent": 12.7563,
+    "userCpuConsumptionPercent": 8.93383,
+    "kernelCpuConsumptionPercent": 3.82243,
+    "maxRss": 7549108224,
+    "pageFaults": {
+      "IORequired": 705256776,
+      "IONotRequired": 0
+    },
+    "fsActivity": {
+      "reads": 4089057,
+      "writes": 1124608
+    }
+  },
+  "uvthreadResourceUsage": {
+    "userCpuSeconds": 42169.8,
+    "kernelCpuSeconds": 9118.94,
+    "cpuConsumptionPercent": 7.46676,
+    "userCpuConsumptionPercent": 6.1392,
+    "kernelCpuConsumptionPercent": 1.32756,
+    "fsActivity": {
+      "reads": 0,
+      "writes": 0
+    }
+  },
+  "libuv": [
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c35ed2600"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x00007ff6ce53ac88"
+    },
+    {
+      "type": "timer",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c37b12340",
+      "repeat": 0,
+      "firesInMsFromNow": -87,
+      "expired": true
+    },
+    {
+      "type": "check",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c37b123e0"
+    },
+    {
+      "type": "idle",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c37b12458"
+    },
+    {
+      "type": "prepare",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c37b124d0"
+    },
+    {
+      "type": "check",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c37b12548"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c37b125c0"
+    },
+    {
+      "type": "tty",
+      "is_active": false,
+      "is_referenced": true,
+      "address": "0x0000024c70295f38",
+      "width": 143,
+      "height": 34,
+      "writeQueueSize": 0,
+      "readable": false,
+      "writable": true
+    },
+    {
+      "type": "signal",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c703ea468",
+      "signum": 28,
+      "signal": "SIGWINCH"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c70433240"
+    },
+    {
+      "type": "tty",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c70458768",
+      "writeQueueSize": 0,
+      "readable": true,
+      "writable": false
+    },
+    {
+      "type": "tty",
+      "is_active": false,
+      "is_referenced": true,
+      "address": "0x0000024c7051f628",
+      "width": 143,
+      "height": 34,
+      "writeQueueSize": 0,
+      "readable": false,
+      "writable": true
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c704fcf40"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c704d07f0"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c720d22a0"
+    },
+    {
+      "type": "signal",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c7034b4a8",
+      "signum": 15,
+      "signal": "SIGTERM"
+    },
+    {
+      "type": "signal",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c7034b628",
+      "signum": 2,
+      "signal": "SIGINT"
+    },
+    {
+      "type": "signal",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c7034b928",
+      "signum": 1,
+      "signal": "SIGHUP"
+    },
+    {
+      "type": "signal",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c722079f8",
+      "signum": 3,
+      "signal": "SIGQUIT"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c720d2d80"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c720d2640"
+    },
+    {
+      "type": "signal",
+      "is_active": true,
+      "is_referenced": false,
+      "address": "0x0000024c722091f8",
+      "signum": 22,
+      "signal": "SIGABRT"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c7255f040"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c72475cb0"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c72473fb0"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c72498460"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c72498f40"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c72499dc0"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c72497240"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0043a730"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0043a900"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0992bc30"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0992b890"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0d54ecf0"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c004b2df0"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0d54f430"
+    },
+    {
+      "type": "async",
+      "is_active": false,
+      "is_referenced": true,
+      "address": "0x0000024c0d54e950"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c0d54eb20"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c004b2140"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c004b2880"
+    },
+    {
+      "type": "async",
+      "is_active": true,
+      "is_referenced": true,
+      "address": "0x0000024c004b2c20"
+    },
+    {
+      "type": "loop",
+      "is_active": true,
+      "address": "0x00007ff6ce514158",
+      "loopIdleTimeSeconds": 538714
+    }
+  ],
+  "workers": [
+  ],
+  "sharedObjects": [
+    "C:\\Users\\shumwilkin\\AppData\\Roaming\\npm\\node_modules\\@github\\copilot\\node_modules\\@github\\copilot-win32-x64\\copilot.exe",
+    "C:\\WINDOWS\\SYSTEM32\\ntdll.dll",
+    "C:\\WINDOWS\\System32\\KERNEL32.DLL",
+    "C:\\WINDOWS\\System32\\KERNELBASE.dll",
+    "C:\\WINDOWS\\SYSTEM32\\apphelp.dll",
+    "C:\\WINDOWS\\System32\\CRYPT32.dll",
+    "C:\\WINDOWS\\System32\\ucrtbase.dll",
+    "C:\\WINDOWS\\System32\\WS2_32.dll",
+    "C:\\WINDOWS\\System32\\RPCRT4.dll",
+    "C:\\WINDOWS\\System32\\USER32.dll",
+    "C:\\WINDOWS\\System32\\win32u.dll",
+    "C:\\WINDOWS\\System32\\GDI32.dll",
+    "C:\\WINDOWS\\System32\\gdi32full.dll",
+    "C:\\WINDOWS\\System32\\msvcp_win.dll",
+    "C:\\WINDOWS\\System32\\ADVAPI32.dll",
+    "C:\\WINDOWS\\System32\\msvcrt.dll",
+    "C:\\WINDOWS\\SYSTEM32\\dbghelp.dll",
+    "C:\\WINDOWS\\System32\\sechost.dll",
+    "C:\\WINDOWS\\System32\\combase.dll",
+    "C:\\WINDOWS\\System32\\SHELL32.dll",
+    "C:\\WINDOWS\\SYSTEM32\\IPHLPAPI.DLL",
+    "C:\\WINDOWS\\System32\\ole32.dll",
+    "C:\\WINDOWS\\SYSTEM32\\USERENV.dll",
+    "C:\\WINDOWS\\System32\\OLEAUT32.dll",
+    "C:\\WINDOWS\\SYSTEM32\\WINMM.dll",
+    "C:\\WINDOWS\\SYSTEM32\\dbgcore.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\CRYPTBASE.DLL",
+    "C:\\WINDOWS\\System32\\IMM32.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\powrprof.dll",
+    "C:\\WINDOWS\\SYSTEM32\\UMPDC.dll",
+    "C:\\WINDOWS\\System32\\bcryptprimitives.dll",
+    "C:\\WINDOWS\\system32\\uxtheme.dll",
+    "C:\\WINDOWS\\system32\\mswsock.dll",
+    "C:\\WINDOWS\\SYSTEM32\\CRYPTSP.dll",
+    "C:\\WINDOWS\\system32\\rsaenh.dll",
+    "C:\\WINDOWS\\SYSTEM32\\kernel.appcore.dll",
+    "\\\\?\\C:\\Users\\shumwilkin\\AppData\\Local\\copilot\\pkg\\win32-x64\\1.0.84-4\\prebuilds\\win32-x64\\cli-native.node",
+    "C:\\WINDOWS\\SYSTEM32\\VCRUNTIME140.dll",
+    "\\\\?\\C:\\Users\\shumwilkin\\.copilot\\pkg\\win32-x64\\1.0.84-4\\prebuilds\\win32-x64\\runtime.node",
+    "C:\\WINDOWS\\System32\\psapi.dll",
+    "C:\\WINDOWS\\System32\\wintrust.dll",
+    "C:\\WINDOWS\\SYSTEM32\\ncrypt.dll",
+    "C:\\WINDOWS\\SYSTEM32\\tdh.dll",
+    "C:\\WINDOWS\\SYSTEM32\\bcrypt.dll",
+    "C:\\WINDOWS\\SYSTEM32\\secur32.dll",
+    "C:\\WINDOWS\\SYSTEM32\\SSPICLI.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\NTASN1.dll",
+    "C:\\WINDOWS\\SYSTEM32\\MSASN1.dll",
+    "\\\\?\\C:\\Users\\shumwilkin\\.copilot\\pkg\\win32-x64\\1.0.84-4\\prebuilds\\win32-x64\\msal-node-runtime.node",
+    "\\\\?\\C:\\Users\\shumwilkin\\.copilot\\pkg\\win32-x64\\1.0.84-4\\prebuilds\\win32-x64\\msalruntime.dll",
+    "C:\\WINDOWS\\SYSTEM32\\WININET.dll",
+    "\\\\?\\C:\\Users\\shumwilkin\\.copilot\\pkg\\win32-x64\\1.0.84-4\\prebuilds\\win32-x64\\cli-native.node",
+    "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26080.4-0\\MpDetours.dll",
+    "C:\\WINDOWS\\System32\\SHLWAPI.dll",
+    "C:\\WINDOWS\\SYSTEM32\\windows.storage.dll",
+    "C:\\WINDOWS\\System32\\SHCORE.dll",
+    "C:\\WINDOWS\\SYSTEM32\\ntmarta.dll",
+    "C:\\WINDOWS\\SYSTEM32\\windows.staterepositorycore.dll",
+    "C:\\WINDOWS\\SYSTEM32\\daxexec.dll",
+    "C:\\WINDOWS\\SYSTEM32\\container.dll",
+    "C:\\WINDOWS\\SYSTEM32\\MPR.dll",
+    "C:\\WINDOWS\\System32\\clbcatq.dll",
+    "C:\\WINDOWS\\SYSTEM32\\RpcRtRemote.dll",
+    "C:\\Windows\\System32\\Windows.StateRepositoryPS.dll",
+    "C:\\WINDOWS\\SYSTEM32\\AppXAllUserStore.dll",
+    "C:\\WINDOWS\\SYSTEM32\\windows.staterepositoryclient.dll",
+    "C:\\WINDOWS\\SYSTEM32\\capauthz.dll",
+    "C:\\WINDOWS\\SYSTEM32\\apisethost.appexecutionalias.dll",
+    "C:\\WINDOWS\\SYSTEM32\\profapi.dll",
+    "C:\\WINDOWS\\SYSTEM32\\processmodel.dll",
+    "C:\\WINDOWS\\SYSTEM32\\fwpuclnt.dll",
+    "C:\\WINDOWS\\SYSTEM32\\FLTLIB.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\DNSAPI.dll",
+    "C:\\WINDOWS\\SYSTEM32\\DSPARSE.dll",
+    "C:\\WINDOWS\\System32\\NSI.dll",
+    "C:\\Windows\\System32\\rasadhlp.dll",
+    "C:\\WINDOWS\\SYSTEM32\\gpapi.dll",
+    "C:\\Windows\\System32\\cryptnet.dll",
+    "C:\\WINDOWS\\SYSTEM32\\WINNSI.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\CldApi.dll",
+    "C:\\WINDOWS\\SYSTEM32\\symsrv.dll",
+    "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26080.4-0\\mpclient.dll",
+    "C:\\WINDOWS\\system32\\version.dll",
+    "C:\\WINDOWS\\SYSTEM32\\WINHTTP.dll",
+    "C:\\WINDOWS\\SYSTEM32\\dhcpcsvc6.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\dhcpcsvc.DLL",
+    "C:\\WINDOWS\\SYSTEM32\\webio.dll",
+    "C:\\WINDOWS\\SYSTEM32\\wtdccm.dll",
+    "C:\\WINDOWS\\system32\\napinsp.dll",
+    "C:\\WINDOWS\\System32\\winrnr.dll",
+    "C:\\WINDOWS\\system32\\nlansp_c.dll",
+    "C:\\WINDOWS\\system32\\wshbth.dll"
+  ]
+}

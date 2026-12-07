@@ -146,6 +146,10 @@ def test_public_diagnostic_lookup_is_operator_and_source_scoped(roles, foreign, 
         response = app.test_client().get("/" + route + "/" + JOB)
         assert response.status_code == status
         assert calls == ([JOB] if status == 200 else [])
+        if status == 200 and route == "job-readiness":
+            from agentic_itops.consumer.contracts import digest
+            assert response.json["review_context"] == {
+                "version": "authenticated-review-readiness-v1", "actor_oid_sha256": digest(OID)}
         if status == 200 and route == "job-budgets":
             assert response.json["failure_diagnostic"] == {
                 "status": "classified", "error_code": "PortfolioError",

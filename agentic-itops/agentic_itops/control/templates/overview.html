@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block body %}
+<header class="page"><span class="pico">⚡</span><div><h1>Command Center</h1><p>Investigations, agents, and actions at a glance.</p></div></header>
+
+<section class="kpis">
+  <div class="kpi k-orange"><label>Open tickets</label><strong>{{ kpis.open }}</strong><small>{{ kpis.urgent }} high severity</small></div>
+  <div class="kpi k-blue"><label>Investigations</label><strong>{{ kpis.week }}</strong><small>last 7 days</small></div>
+  <div class="kpi k-green"><label>Agents active</label><strong>{{ kpis.live }}<em>/{{ kpis.agents }}</em></strong><small>ran in the last 24 h</small></div>
+  <div class="kpi k-purple"><label>Q&amp;A spend</label><strong>${{ '%.2f'|format(kpis.qa.spent_usd) }}</strong><small>of ${{ '%.0f'|format(kpis.qa.cap_usd) }} this month · {{ kpis.qa.today }}/{{ kpis.qa.daily_limit }} today</small></div>
+</section>
+
+<section class="grid-2-1">
+  <div class="panel">
+    <div class="ph"><span class="pico sm">📈</span><div><h2>Investigation activity</h2><small>Last 7 days</small></div></div>
+    <svg class="line" viewBox="0 0 {{ chart.width }} {{ chart.height }}" preserveAspectRatio="none" role="img" aria-label="Investigations per day">
+      {% for n in range(5) %}<line class="gridl" x1="0" x2="{{ chart.width }}" y1="{{ 20 + n * (chart.height - 40) / 4 }}" y2="{{ 20 + n * (chart.height - 40) / 4 }}"/>{% endfor %}
+      <path class="area" d="{{ chart.area }}"/><path class="stroke" d="{{ chart.path }}"/>
+      {% for x, y in chart.dots %}<circle class="dot" cx="{{ x }}" cy="{{ y }}" r="4"><title>{{ chart.counts[loop.index0] }}</title></circle>{% endfor %}
+    </svg>
+    <div class="axis">{% for l in chart.labels %}<span>{{ l }} · {{ chart.counts[loop.index0] }}</span>{% endfor %}</div>
+  </div>
+  <div class="panel">
+    <div class="ph"><span class="pico sm">🗂</span><div><h2>Ticket summary</h2><small>Kanban overview</small></div></div>
+    <ul class="summary">
+      <li><i class="d grey"></i>To do<b>{{ counts.new }}</b></li>
+      <li><i class="d blue"></i>In progress<b class="t-blue">{{ counts.in_progress }}</b></li>
+      <li><i class="d green"></i>Done<b class="t-green">{{ counts.done }}</b></li>
+      <li><i class="d red"></i>High severity open<b class="t-red">{{ kpis.urgent }}</b></li>
+    </ul>
+    <a class="btn wide" href="{{ url_for('board') }}">Open kanban board</a>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="ph"><span class="pico sm">🔥</span><div><h2>Agent activity heatmap</h2><small>Who worked when · last 7 days · UTC hour · attributed to investigation time</small></div>
+    <span class="meta">{{ heat.events }} agent runs · peak {{ heat.peak }}/h</span></div>
+  <div class="heat">
+    <div class="hrow head"><span></span>{% for h in range(24) %}<em>{{ h if h % 3 == 0 else '' }}</em>{% endfor %}</div>
+    {% for row in heat.rows %}
+    <div class="hrow"><span><i class="d a-{{ row.key }}"></i>{{ row.name }}</span>
+      {% for c in row.cells %}<b class="cell a-{{ row.key }} lv{{ c.lv }}" title="{{ row.name }} · {{ loop.index0 }}:00 UTC · {{ c.n }} run(s)"></b>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="ph"><span class="pico sm">🧭</span><div><h2>Latest investigations</h2><small>Click to read the agent conversation</small></div></div>
+  <div class="rows">
+    {% for c in latest %}
+    <a class="irow" href="{{ url_for('conversations', incident_id=c.id) }}">
+      <span class="pill sev-{{ c.severity }}">{{ c.severity }}</span>
+      <b>{{ c.entity }}</b>{% if c.ot %}<span class="pill ot">OT</span>{% endif %}{% if c.real %}<span class="pill real">Zava</span>{% endif %}
+      <span class="grow">{{ c.summary }}</span>
+      <span class="pill st-{{ c.state }}">{{ c.state }}</span><small>{{ c.when }}</small>
+    </a>
+    {% else %}<p class="empty">No investigations yet. Trigger an anomaly on the simulator.</p>{% endfor %}
+  </div>
+</section>
+{% endblock %}

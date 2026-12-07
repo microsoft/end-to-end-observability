@@ -14,7 +14,7 @@ from agentic_itops.consumer.contracts import ContractError
 from agentic_itops.consumer.responses import AgentFailure, RuntimeAgent
 from agentic_itops.consumer.storage_contract import EvidenceRef
 from agentic_itops.consumer.processing import process_snapshot
-from agentic_itops.portfolio_schemas import output_schema
+from agentic_itops.portfolio_schemas import CONTRACT_VERSION, LEGACY_CONTRACT_VERSION, output_schema
 from agentic_itops.review import SQLiteReviewRepository
 from agentic_itops.runtime import AGENTS, DELEGATIONS, PortfolioRuntime, SPECIALIST_ORDER, WorkflowContext
 from tests.test_consumer_budget import LIMITS
@@ -39,7 +39,8 @@ def example(schema):
 
 
 def setup(tmp_path, *, wrong_order=False, bad_target=False, action_plan=False,
-          fabricated_knowledge=False, fabricated_event_revision=False, coordinator_stages=4):
+          fabricated_knowledge=False, fabricated_event_revision=False, coordinator_stages=4,
+          substituted_fingerprint_agent=None, contract_version=CONTRACT_VERSION):
     evidence, refs, _, scope, policy = setup_batches(tmp_path)
     report = process_snapshot(scope, refs, evidence, [policy])
     candidate_ref = EvidenceRef(**report["candidates"][0]["evidence"])
@@ -47,9 +48,9 @@ def setup(tmp_path, *, wrong_order=False, bad_target=False, action_plan=False,
     citation = candidate["evidence_refs"][0]["event_id"]
     agents = {
         name: RuntimeAgent.create(
-            name, str(index + 1), output_schema(name),
+            name, str(index + 1), output_schema(name, contract_version=contract_version),
             {function: EMPTY for function in DELEGATIONS} if name == "ops-orchestrator" else {},
-            {"portfolio_sha256": "a" * 64},
+            {"portfolio_sha256": "a" * 64, "output_contract_version": contract_version},
             function_outputs={function: output_schema(target) for function, target in DELEGATIONS.items()}
             if name == "ops-orchestrator" else {},
         )
@@ -67,18 +68,23 @@ def setup(tmp_path, *, wrong_order=False, bad_target=False, action_plan=False,
             self.request_schemas = []
             self.citation_scopes = []
             self.coordinator_states = []
+            self.identity_contexts = []
             self.root_turn = 0
         def respond(self, agent, history, max_output_tokens, timeout_seconds):
             name = agent.reference.name
             self.calls.append((name, agent.reference.version))
             self.request_schemas.append(agent.definition["output_schema"])
             contexts = [json.loads(item["content"]) for item in history if item.get("role") == "user"]
+            state = next((item["trusted_runtime_state"] for item in reversed(contexts)
+                          if "trusted_runtime_state" in item), contexts[0]["context"])
+            self.identity_contexts.append((name, state.get("trusted_incident_identity")))
             if name == "ops-orchestrator":
                 state = next((item["trusted_runtime_state"] for item in reversed(contexts)
                               if "trusted_runtime_state" in item), contexts[0]["context"])
                 self.coordinator_states.append(state)
-            self.citation_scopes.append(next(item["trusted_citation_ids"] for item in reversed(contexts)
-                                            if "trusted_citation_ids" in item))
+            scope = json.loads(history[-1]["content"])
+            assert history[-1]["role"] == "developer"
+            self.citation_scopes.append(scope["trusted_citation_ids"])
             response = {"id": f"resp-{len(self.calls)}", "status": "completed",
                         "usage": {"input_tokens": 10, "output_tokens": 10, "total_tokens": 20}}
             if name == "ops-orchestrator" and self.root_turn < coordinator_stages:
@@ -90,7 +96,7 @@ def setup(tmp_path, *, wrong_order=False, bad_target=False, action_plan=False,
                     "call_id": f"delegate_{self.root_turn}", "arguments": "{}",
                 }]
             else:
-                value = example(output_schema(name))
+                value = example(output_schema(name, contract_version=contract_version))
                 value["citations"] = [{"source_id": citation, "revision": None, "locator": None}]
                 if name == "runbook-memory" and fabricated_knowledge:
                     document = example(output_schema(name)["properties"]["runbooks"]["items"])
@@ -99,8 +105,10 @@ def setup(tmp_path, *, wrong_order=False, bad_target=False, action_plan=False,
                     value["citations"][0]["revision"] = document["revision"]
                 if name == "runbook-memory" and fabricated_event_revision:
                     value["citations"][0]["revision"] = "fabricated-approved-revision"
-                if name in ("ops-orchestrator", "triage-dedup"):
-                    value["incident_fingerprint"] = candidate["incident_fingerprint"]
+                if "incident_fingerprint" in value or name == substituted_fingerprint_agent:
+                    value["incident_fingerprint"] = (
+                        "another-incident" if name == substituted_fingerprint_agent
+                        else candidate["incident_fingerprint"])
                 if name == "ops-orchestrator":
                     value.update(proposed_action="annotate_incident" if action_plan else "none",
                                  gate_decision="deny" if action_plan else "not_evaluated")
@@ -193,6 +201,32 @@ def test_coordinator_progress_requires_gate_even_when_all_specialists_are_presen
     assert progress["next_required_delegate"] is None
     assert progress["gate_receipt_present"] is False
     assert progress["final_output_allowed"] is False
+
+
+def test_exact_identity_is_supplied_to_initial_and_all_coordinator_continuations(tmp_path):
+    runtime, transport, reference, scope, _ = setup(tmp_path)
+    original = runtime.evidence.read(reference)
+    analyze(runtime, reference, scope)
+    expected = WorkflowContext("unit", json.loads(original)).incident_identity()
+    assert expected["incident_fingerprint"] == json.loads(original)["incident_fingerprint"]
+    assert len(transport.identity_contexts) == 11
+    assert all(identity == expected for _, identity in transport.identity_contexts)
+    assert runtime.evidence.read(reference) == original
+
+
+@pytest.mark.parametrize("name,expected_calls", [
+    ("triage-dedup", 2), ("ops-orchestrator", 11),
+])
+def test_identity_substitution_still_fails_without_repair_or_retry(tmp_path, name, expected_calls):
+    runtime, transport, reference, scope, _ = setup(
+        tmp_path, substituted_fingerprint_agent=name, contract_version=LEGACY_CONTRACT_VERSION)
+    with pytest.raises(AgentFailure, match="agent substituted another incident fingerprint"):
+        analyze(runtime, reference, scope)
+    assert len(transport.calls) == expected_calls
+    with runtime.ledger.factory() as connection:
+        assert connection.execute(
+            "SELECT state, COUNT(*) FROM itops_runtime_call GROUP BY state").fetchall() == [
+                ("settled", expected_calls)]
 
 
 def test_all_nine_roles_run_only_across_their_distinct_lifecycle_triggers(tmp_path):

@@ -36,7 +36,7 @@ class ReplayTests(unittest.TestCase):
         for surface in SURFACES:
             original = replay.initial_model(surface)
             identities = replay._spec(surface)["identities"]
-            self.assertEqual(len(identities), 10)
+            self.assertEqual(len(identities), 14 if surface == "midstream" else 10)
             for choice in replay.scenarios(surface):
                 changed = replay.apply_action(surface, original, "inject", choice["id"])
                 for phase in range(3):
@@ -49,7 +49,7 @@ class ReplayTests(unittest.TestCase):
                                             list(map(signal, anomaly["observations"])))
                         rows = events.observations(anomaly, {"run_id": "replay-test", "surface": surface,
                                                            "sequence": phase}, domain_for(surface), AT)
-                        self.assertEqual(len(rows), 10)
+                        self.assertEqual(len(rows), 14 if surface == "midstream" else 10)
                         for row in rows:
                             self.assertLess(events.request_size(row["Payload"]), 48_000)
                             self.assertLess(events.request_size(row["Context"]), 48_000)
@@ -192,7 +192,7 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.snapshot("power-grid", {k: v for k, v in model.items() if k != "last_queued"})
 
-    def test_two_hour_adapter_soak_has_10800_rows_and_small_models(self):
+    def test_two_hour_adapter_soak_has_11280_rows_and_small_models(self):
         models = {surface: replay.initial_model(surface) for surface in SURFACES}
         start = datetime(2026, 9, 10, 16, tzinfo=timezone.utc)
         count = 0
@@ -206,7 +206,7 @@ class ReplayTests(unittest.TestCase):
                     frame = replay.sample(surface, models[surface], step, replay._stamp(start + timedelta(minutes=step)))
                     models[surface] = json.loads(json.dumps(frame["model"]))
                     count += len(frame["observations"])
-            self.assertEqual(count, 10800)
+            self.assertEqual(count, 11280)
             self.assertLess(len(replay._encoded(models)), 4096)
 
     def test_hosted_import_has_no_domain_generator_dependency(self):
@@ -218,6 +218,7 @@ for surface in replay.SURFACES:
 assert not any(name.startswith(('iot_grid_simulator', 'iot_upstream_simulator',
     'iot_midstream_simulator', 'iot_downstream_refinery_simulator',
     'iot_compact_portfolio_simulator')) for name in sys.modules)
+assert 'energy_domains_v2.authored_midstream_compressor' not in sys.modules
 """
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)

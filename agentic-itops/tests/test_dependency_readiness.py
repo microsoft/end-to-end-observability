@@ -1,5 +1,7 @@
 from copy import deepcopy
 from dataclasses import asdict
+from datetime import datetime, timezone
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -12,6 +14,16 @@ from agentic_itops.review.contracts import OVERLAY, ReviewError
 from agentic_itops.service_runtime import WorkerDependencyReadiness
 from tests.test_budget_diagnostics import JOB, worker_fixture
 from tests.test_review import SOURCE, OID
+from tests.test_consumer_budget import LIMITS
+from agentic_itops.readiness import (
+    CONFIGURATION_HASHES, CONFIGURATION_VERSION, candidate_fingerprint,
+)
+
+
+def configuration_receipt():
+    return {"version": CONFIGURATION_VERSION,
+            **{key: "d" * 64 for key in CONFIGURATION_HASHES},
+            "observed_at_utc": datetime.now(timezone.utc).isoformat()}
 
 
 def probe_receipt():
@@ -40,7 +52,9 @@ def readiness_fixture():
     service = WorkerDependencyReadiness(
         budget.scope, budget.store, budget.auth, evidence,
         lambda: calls.append(("search",)) or probe_receipt(),
-        lambda: calls.append(("projection",)) or projection_receipt())
+        lambda: calls.append(("projection",)) or projection_receipt(),
+        configuration_fingerprints={key: value for key, value in configuration_receipt().items()
+                                    if key != "observed_at_utc"})
     return service, calls, job, candidate
 
 
@@ -53,6 +67,8 @@ def test_readiness_is_authenticated_read_only_and_returns_no_evidence_content():
     assert receipt == {
         "job_id": JOB, "status": "verified", "sql_job_readable": True,
         "candidate_evidence_sha256": digest(candidate), "search": probe_receipt(),
+        "candidate_content": candidate_fingerprint(candidate),
+        "runtime_configuration": receipt["runtime_configuration"],
         "projection": projection_receipt(), **OVERLAY,
     }
     assert [call[0] for call in calls] == ["evidence", "projection", "search"]
@@ -67,6 +83,30 @@ def test_projection_failure_prevents_readiness_success_and_search():
     with pytest.raises(ProjectionDependencyError, match="caller_not_authorized"):
         service.read({"Authorization": "unit"}, JOB)
     assert [call[0] for call in calls] == ["evidence"]
+
+
+@pytest.mark.parametrize("failure", [None, "stage migration missing", "immutable trigger disabled"])
+def test_stage_schema_is_checked_after_authorization_before_other_dependencies(failure):
+    service, calls, _, _ = readiness_fixture()
+
+    def check():
+        calls.append(("stage_schema",))
+        if failure:
+            raise ContractError(failure)
+
+    service.stage_schema_probe = check
+    with pytest.raises(ReviewError):
+        service.read({}, JOB)
+    assert calls == []
+    if failure:
+        with pytest.raises(ContractError, match=failure):
+            service.read({"Authorization": "unit"}, JOB)
+        assert [call[0] for call in calls] == ["evidence", "stage_schema"]
+    else:
+        receipt = service.read({"Authorization": "unit"}, JOB)
+        assert receipt["status"] == "verified"
+        assert "stage_schema" not in receipt
+        assert [call[0] for call in calls] == ["evidence", "stage_schema", "projection", "search"]
 
 
 @pytest.mark.parametrize("mutation", [
@@ -111,6 +151,7 @@ def test_readiness_does_not_inherit_budget_archive_authorization():
 def test_readiness_factory_never_initializes_models_or_budget_ledgers(monkeypatch):
     from agentic_itops import service_runtime as module
     from agentic_itops import service_projection as projection_module
+    from agentic_itops import stage_journal as journal_module
     from agentic_itops.review import search_delivery as search_module
 
     service, _, _, _ = readiness_fixture()
@@ -118,7 +159,7 @@ def test_readiness_factory_never_initializes_models_or_budget_ledgers(monkeypatc
         raise AssertionError("readiness must not construct models or budgets")
 
     monkeypatch.setattr(module, "_common", lambda *args: (
-        SimpleNamespace(scope=service.scope), None, object(), forbidden,
+        SimpleNamespace(scope=service.scope, budget=LIMITS, document_sha256="d" * 64), None, object(), forbidden,
         service.store, service.auth, service.evidence))
     monkeypatch.setattr(module, "BudgetLedger", forbidden)
     monkeypatch.setattr(module, "OpenAIResponsesTransport", forbidden)
@@ -129,6 +170,12 @@ def test_readiness_factory_never_initializes_models_or_budget_ledgers(monkeypatc
         search_endpoint="https://unit.search.windows.net", openai_endpoint="https://unit.openai.azure.com/")
     monkeypatch.setattr(search_module.SearchServiceSettings, "from_environment", lambda _: settings)
     calls = []
+    class Journal:
+        def __init__(self, store, evidence):
+            assert store is service.store and evidence is service.evidence
+        def check_schema(self):
+            calls.append("stage_schema")
+    monkeypatch.setattr(journal_module, "StageJournal", Journal)
     class Retriever:
         def __init__(self, settings, embedding, repository, **kwargs):
             assert embedding is None and repository is None and settings.timeout_seconds == 10
@@ -146,11 +193,12 @@ def test_readiness_factory_never_initializes_models_or_budget_ledgers(monkeypatc
             return projection_receipt()
     monkeypatch.setattr(projection_module, "RemoteResultProjector", Projector)
     created = module.create_worker_dependency_readiness({
+        "ITOPS_EMBEDDING_BUDGET_JSON": json.dumps(asdict(LIMITS)),
         "ITOPS_OPERATOR_INVESTIGATION_APPROVAL_JSON": '{"expires_at_utc":"2000-01-01T00:00:00Z"}',
         "ITOPS_REVIEW_ORIGIN": "https://review.example", "ITOPS_PROJECTION_AUDIENCE": OID,
         "ITOPS_PROJECTION_TOKEN_SCOPE": "api://" + OID + "/.default"})
     assert created.read({"Authorization": "unit"}, JOB)["search"] == probe_receipt()
-    assert calls == ["projection", {"producer_key": SOURCE["producer_key"], "run_id": SOURCE["run_id"],
+    assert calls == ["stage_schema", "projection", {"producer_key": SOURCE["producer_key"], "run_id": SOURCE["run_id"],
                       "snapshot_id": "snapshot-one"}, "closed"]
 
 
@@ -165,11 +213,18 @@ def test_readiness_factory_never_initializes_models_or_budget_ledgers(monkeypatc
     lambda receipt: receipt["projection"].update(result_written=True),
     lambda receipt: receipt["projection"].update(result_written=0),
     lambda receipt: receipt["projection"].update(required_role="Worker.Invoke"),
+    lambda receipt: receipt.pop("candidate_content"),
+    lambda receipt: receipt["candidate_content"].update(version="unknown"),
+    lambda receipt: receipt["candidate_content"].update(raw_candidate="must-not-be-exposed"),
+    lambda receipt: receipt["runtime_configuration"].update(operator_approval_sha256="bad"),
+    lambda receipt: receipt["runtime_configuration"].update(extra="must-not-be-exposed"),
 ])
 def test_private_readiness_bridge_validates_exact_model_free_receipt(mutation):
     receipt = {
         "job_id": JOB, "status": "verified", "sql_job_readable": True,
         "candidate_evidence_sha256": "c" * 64, "search": probe_receipt(),
+        "candidate_content": candidate_fingerprint({"incident_id": "incident-one"}),
+        "runtime_configuration": configuration_receipt(),
         "projection": projection_receipt(), **OVERLAY,
     }
     if mutation:

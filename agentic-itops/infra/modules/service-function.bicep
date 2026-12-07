@@ -13,6 +13,8 @@ param applicationClientId string
 param callerObjectIds array
 param settings object
 param enabled bool
+@allowed(['Enabled', 'Disabled'])
+param publicNetworkAccess string = 'Disabled'
 
 resource storage 'Microsoft.Storage/storageAccounts@2025-01-01' existing = {
   name: storageName
@@ -41,7 +43,7 @@ module app 'br/public:avm/res/web/site:0.15.1' = {
     kind: 'functionapp,linux'
     enabled: enabled
     httpsOnly: true
-    publicNetworkAccess: 'Disabled'
+    publicNetworkAccess: publicNetworkAccess
     serverFarmResourceId: plan.outputs.resourceId
     managedIdentities: { userAssignedResourceIds: [identityId] }
     keyVaultAccessIdentityResourceId: identityId

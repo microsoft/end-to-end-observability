@@ -25,7 +25,7 @@ class LogDetailsTests(unittest.TestCase):
             before = deepcopy(self.store.docs)
             detail = self.runtime.log_details(surface)
             self.assertEqual(detail["view_state"], "preview_not_queued")
-            self.assertEqual(detail["record_count"], 10)
+            self.assertEqual(detail["record_count"], 14 if surface == "midstream" else 10)
             self.assertNotIn("EventId", detail["records"][0])
             self.assertEqual(self.store.docs, before)
 
@@ -58,7 +58,7 @@ class LogDetailsTests(unittest.TestCase):
         for surface in SURFACES:
             response = client.get(f"/api/v2/surfaces/{surface}/observations")
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json["record_count"], 10)
+            self.assertEqual(response.json["record_count"], 14 if surface == "midstream" else 10)
         self.assertEqual(client.get("/api/v2/surfaces/not-a-domain/observations").status_code, 400)
         self.assertFalse(self.store.docs)
 

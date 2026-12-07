@@ -26,7 +26,8 @@ selection. Preserve entire typed Payload and Context objects.
   corroborating sensors.
 - Static details do not change between normal and intervention profiles.
   Actual readings and quality remain in Payload; extra sensors are not hidden
-  in Context to evade the ten-record limit.
+  in Context to evade the surface record limit (fourteen for Midstream,
+  ten elsewhere).
 - Unknown facts stay absent/null as appropriate, never plausible industrial
   defaults. Operator audit, scenario names and inferred causes are not inputs.
 
@@ -43,7 +44,7 @@ existing `Payload.tag_id` identity.
 | --- | --- |
 | Power Grid | Same-meter P/Q/S/I/V; transformer condition, cooling, loading and top-oil temperature; air temperature. Nominal voltage/phases and synthetic ratings are qualified model parameters, not approved limits. |
 | Upstream | Well tubing pressure/temperature, lift current/run/cycle state, separator gas rate/pressure, treater oil and FWKO water rates, compressor discharge pressure. Well/lift/completion context is joined explicitly where present; these do not all represent one well's production. |
-| Midstream | Inlet/outlet flow, pump power/temperature/speed/vibration, valve command/feedback, tank level and derived mass flow. Source pipeline/pump/tank parameters remain fictional; density is available but not selected within the cap. |
+| Midstream | Unchanged ten liquid readings: inlet/outlet flow, pump power/temperature/speed/vibration, valve command/feedback, tank level and derived mass flow. Four newly authored standalone gas-compressor readings append suction/discharge pressure (kPa), power (kW) and vibration (index). No liquid-pump connection is asserted; see [exact contract](midstream-compressor.md). |
 | Downstream refinery | Pressure, temperature, power, throughput, availability and condition indices with aggregate equipment/tag/device context. The source still lacks physical flow/vibration channels; none are fabricated. |
 | Downstream portfolio | Corridor inlet/outlet flow, target/actual throughput, yield share, inventory/balance and power indices. Literal equivalent-volume/index semantics and asset primary-product versus observed-material distinctions are retained. |
 
@@ -79,8 +80,10 @@ next one-minute sample, not the last-queued inspector view.
 
 Offline selection retains fixed identities across all advertised interventions
 and their three authored phases. Domain-aware companion selection improves the
-original affected-reading filler, subject to the same ten-row cap and coverage
-proof. This is a deliberately authored demonstration, not full-fleet monitoring
+original affected-reading filler, subject to the ten-row cap and coverage
+proof except Midstream's explicit fourteen-row extension. Its accepted legacy
+ten are frozen in order, with four separately authored compressor channels
+appended; no generic reselection occurs. This is a deliberately authored demonstration, not full-fleet monitoring
 or an independent anomaly-accuracy benchmark.
 
 The original 60-second publication interval, ten-minute warm-up, two-hour
@@ -89,13 +92,13 @@ Native sampling cadence can differ from publication cadence. Timestamp rebasing
 does not recompute weather, solar or process physics for the current wall clock.
 Larger records consume the pending-outbox allowance sooner during failed delivery.
 
-One extra 1,000 serialized bytes per observation adds 10.8 MB to a maximum
-10,800-observation run, excluding audits, duplicates and billing normalization.
+One extra 1,000 serialized bytes per observation adds 11.28 MB to a maximum
+11,280-observation run, excluding audits, duplicates and billing normalization.
 Do not enlarge field/batch bounds or rely on service-side field truncation.
 
-The compiled profile's 1,620 authored observations measure 2,146-5,535 canonical
+The compiled profile's 1,758 authored observations measure 1,500-5,504 canonical
 bytes per full envelope. The normal all-nine-surface SDK-style array is about
-319 KB per tick, or 38.32 MB across 120 ticks before audits, duplicates, state
+323 KB per tick, or 38.74 MB across 120 ticks before audits, duplicates, state
 and billing normalization. This is a serialization estimate, not an Azure cost.
 
 ## Rebuild and deployment
@@ -124,6 +127,15 @@ actually remain quiescent. Remove the temporary setting after the verified
 transition, restore the existing worker/startup configuration and confirm
 the new session is idle before preparing a demo. No public migration endpoint
 or network/permission exception is added.
+
+**App-container invocation:** run the packaged transition CLI through the
+existing login shell (`bash -lc '<approved transition command>'`) inside the
+authorized app container. A non-login SSH exec can lack the App Service settings
+and managed-identity endpoint variables; the existing login shell supplies them.
+Never dump the environment, print or copy credentials, or edit/copy global
+profiles to work around missing settings. This changes neither access nor the
+stopped/drained, maintenance, verified-archive and conditional-write gates above;
+release and migration execution still require their separate approvals.
 
 ## Research basis
 

@@ -68,7 +68,45 @@ def _scope_configuration(content: str) -> tuple[dict, dict]:
     return catalog, entitlements
 
 
-def create_review_app(environment: Mapping[str, str] | None = None, *, work_advancer=None, publication_advancer=None):
+def domain_scope_configuration(environment: Mapping[str, str]) -> tuple[dict, dict]:
+    """Optional explicit producer+domain review scopes for continuous reactive runs.
+
+    Source runs rotate on every continuous restart, so run-keyed scopes would
+    orphan yesterday's incidents and knowledge. ``ITOPS_REACTIVE_REVIEW_SCOPES_JSON``
+    is ``{"domains": [{producer_key, domain, surfaces}], "entitlements":
+    [{oid, producer_key, domain}]}``: never a wildcard across producers or domains,
+    and another domain is one more explicit entry, not a code change.
+    """
+    content = environment.get("ITOPS_REACTIVE_REVIEW_SCOPES_JSON")
+    if not content:
+        return {}, {}
+    if len(content.encode("utf-8")) > 16_000:
+        raise ContractError("reactive review scope configuration exceeds its supported bound")
+    value = strict_json(content)
+    if (not isinstance(value, dict) or set(value) != {"domains", "entitlements"}
+            or not isinstance(value["domains"], list) or not isinstance(value["entitlements"], list)):
+        raise ContractError("reactive review scopes require domains and entitlements arrays")
+    domains, entitlements = {}, {}
+    for entry in value["domains"]:
+        if not isinstance(entry, dict) or set(entry) != {"producer_key", "domain", "surfaces"}:
+            raise ContractError("invalid reactive review domain entry")
+        checked = source({**entry, "run_id": "domain-scope"})
+        key = (checked["producer_key"], checked["domain"])
+        if key in domains:
+            raise ContractError("duplicate reactive review domain entry")
+        domains[key] = {"producer_key": key[0], "domain": key[1], "surfaces": list(checked["surfaces"])}
+    for entry in value["entitlements"]:
+        if not isinstance(entry, dict) or set(entry) != {"oid", "producer_key", "domain"}:
+            raise ContractError("invalid reactive review entitlement entry")
+        key = (entry["producer_key"], entry["domain"])
+        if key not in domains:
+            raise ContractError("reactive entitlement does not reference an explicit domain entry")
+        entitlements.setdefault(identity_oid(entry["oid"]), set()).add(key)
+    return domains, entitlements
+
+
+def create_review_app(environment: Mapping[str, str] | None = None, *, work_advancer=None,
+                      publication_advancer=None, stage_diagnostics=None):
     environment = os.environ if environment is None else environment
     values = {name: _required(environment, name) for name in (
         "ITOPS_SQL_SERVER", "ITOPS_SQL_DATABASE", "AZURE_CLIENT_ID",
@@ -78,6 +116,7 @@ def create_review_app(environment: Mapping[str, str] | None = None, *, work_adva
     if values["ITOPS_ALLOW_EASYAUTH"] not in ("true", "false"):
         raise ContractError("ITOPS_ALLOW_EASYAUTH must be explicitly true or false")
     catalog, entitlements = _scope_configuration(values["ITOPS_REVIEW_SCOPES_JSON"])
+    domains, domain_entitlements = domain_scope_configuration(environment)
     verify_sql_native_runtime()
     factory = managed_identity_sql_factory(values["ITOPS_SQL_SERVER"], values["ITOPS_SQL_DATABASE"],
                                           values["AZURE_CLIENT_ID"])
@@ -90,4 +129,5 @@ def create_review_app(environment: Mapping[str, str] | None = None, *, work_adva
         "SECRET_KEY": values["ITOPS_REVIEW_SECRET_KEY"],
     }, repository=repository, work_submitter=queue, source_catalog=catalog,
         entitlements=entitlements, authenticator=auth, work_advancer=work_advancer,
-        publication_advancer=publication_advancer)
+        domain_scopes=domains, domain_entitlements=domain_entitlements,
+        publication_advancer=publication_advancer, stage_diagnostics=stage_diagnostics)

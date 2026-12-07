@@ -1,0 +1,17 @@
+PyYAML>=6.0.1
+azure-ai-projects==2.6.1
+openai==3.8.0
+azure-identity==1.25.3
+PyYAML==6.0.2
+httpx==0.28.1
+jsonschema==4.25.1
+azure-storage-blob==12.25.1
+Flask==3.1.1
+PyJWT==2.10.1
+mssql-python==1.15.0
+azure-search-documents==12.0.0
+azure-core==1.41.0
+azure-functions==2.3.0
+httpx2==2.12.0
+azure-functions==2.3.0
+mcp==2.2.0

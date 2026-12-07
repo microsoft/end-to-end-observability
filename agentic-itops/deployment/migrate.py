@@ -1,4 +1,9 @@
-"""Hash-ledgered SQL Server migrations, with no automatic adoption of existing schemas."""
+"""Hash-ledgered SQL Server migrations, with no automatic adoption of existing schemas.
+
+Watch rollout: first approve a bootstrap manifest with operations ["migrate", "grants"]
+and no packages, then deploy the worker separately with ["deploy-worker"]. Review
+reads protected worker status and receives no direct watch SQL permissions.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +20,24 @@ class MigrationError(RuntimeError):
 
 
 def sql_failure_metadata(exc: Exception) -> dict:
-    text = " ".join(str(getattr(exc, name, ""))[:8192] for name in ("driver_error", "ddbc_error"))
+    parts = []
+    current, seen = exc, set()
+    # The standalone bootstrap does not package the application diagnostics.
+    # Native SQL errors can survive only in a suppressed exception context.
+    for _ in range(4):
+        if not isinstance(current, BaseException) or id(current) in seen:
+            break
+        seen.add(id(current))
+        for name in ("driver_error", "ddbc_error", "sqlstate", "sql_state", "native_error", "native_code"):
+            value = getattr(current, name, None)
+            if type(value) in (str, int):
+                parts.append((name, str(value)[:8192]))
+        for value in current.args[:4]:
+            if type(value) in (str, int):
+                parts.append(("argument", str(value)[:8192]))
+        cause = current.__cause__
+        current = cause if cause is not None else current.__context__
+    text = " ".join(value for _, value in parts)
     lowered = text.lower()
     categories = {
         "no-results": ("no results", "not a query", "no result set", "no resultset"),
@@ -27,14 +49,28 @@ def sql_failure_metadata(exc: Exception) -> dict:
         "permission": ("permission was denied", "permission denied"),
         "parameter": ("parameter",),
         "transaction": ("transaction",),
+        "authentication": ("login failed", "authentication failed", "token expired", "access token"),
+        "connection": ("connection failed", "connection refused", "server was not found",
+                       "communication link failure", "network-related"),
+        "timeout": ("timeout", "timed out"),
     }
     tokens = re.findall(r"(?:syntax near|column name|object name)\s+'([^'\r\n]{1,128})'", text, re.I)
+    states = set(re.findall(r"(?:SQLState|SQLSTATE)\s*[=:]\s*([A-Z0-9]{5})(?![A-Z0-9])", text))
+    for _, value in parts:
+        states.update(re.findall(r"^\[([A-Z0-9]{5})\]", value))
+    states.update(value for name, value in parts
+                  if name in ("sqlstate", "sql_state", "argument") and re.fullmatch(r"[A-Z0-9]{5}", value))
+    codes = set(re.findall(r"(?:NativeError|ErrorCode|native error)\s*[=:]\s*(\d{1,8})(?!\d)", text, re.I))
+    codes.update(re.findall(r"\((\d{1,8})\)\s*\(SQL[A-Za-z0-9_]+\)", text))
+    codes.update(value for name, value in parts
+                 if name in ("native_error", "native_code") and re.fullmatch(r"\d{1,8}", value))
+    kind = type(exc).__name__
     return {
-        "provider_error_type": type(exc).__name__,
+        "provider_error_type": kind if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", kind) else "Exception",
         "categories": [name for name, phrases in categories.items() if any(p in lowered for p in phrases)],
-        "sql_states": sorted(set(re.findall(r"(?:SQLState|SQLSTATE)\s*[=:]\s*([A-Z0-9]{5})", text))),
-        "native_codes": sorted(set(re.findall(r"(?:NativeError|ErrorCode|native error)\s*[=:]\s*(\d{1,8})", text, re.I))),
-        "source_token_sha256": [sha256(token.encode()).hexdigest() for token in tokens],
+        "sql_states": sorted(states)[:8],
+        "native_codes": sorted(codes)[:8],
+        "source_token_sha256": [sha256(token.encode()).hexdigest() for token in tokens[:8]],
     }
 
 
@@ -43,6 +79,7 @@ class Migration:
     name: str
     path: str
     sentinel: str
+    additional_sentinels: tuple[str, ...] = ()
 
 
 MIGRATIONS = (
@@ -54,6 +91,31 @@ MIGRATIONS = (
     Migration("runtime/001", "agentic_itops/consumer/runtime_sql/budget.sql", "dbo.itops_runtime_month"),
     Migration("application/001", "agentic_itops/consumer/runtime_sql/application.sql", "dbo.consumer_application_runs"),
     Migration("authority/001", "deployment/sql/001_runtime_boundaries.sql", "dbo.itops_runtime_boundary_version"),
+    Migration("application-stage/001", "agentic_itops/consumer/runtime_sql/stage-journal.sql",
+              "dbo.consumer_stage_events"),
+    Migration("watch/001", "agentic_itops/watch/migrations/001_watch.sql", "dbo.WatchPolicies",
+              ("dbo.WatchIntervals", "dbo.WatchReceipts", "dbo.WatchEvents", "dbo.WatchRuns")),
+    Migration("watch-analysis/001", "agentic_itops/watch_analysis/migrations/001_analysis.sql",
+              "dbo.WatchAnalysisPolicies", ("dbo.WatchAnalysisEvidence", "dbo.WatchAnalysisRuns",
+                                           "dbo.WatchAnalysisSnapshots", "dbo.WatchAnalysisRevisions")),
+    Migration("watch-agent/001", "agentic_itops/watch_agent/migrations/001_agent.sql",
+              "dbo.WatchAgentPolicies", ("dbo.WatchAgentRuns", "dbo.WatchAgentReviews",
+                                        "dbo.WatchAgentContexts", "dbo.WatchAgentEvents",
+                                        "dbo.WatchAgentAssessments")),
+    Migration("watch-recipes/001", "agentic_itops/watch_recipes/migrations/001_recipes.sql",
+              "dbo.WatchRecipePlans", ("dbo.WatchRecipeJobs", "dbo.WatchRecipeEvents",
+                                      "dbo.WatchRecipeApprovals")),
+    Migration("watch-outputs/001", "agentic_itops/watch_outputs/migrations/001_outputs.sql",
+              "dbo.WatchOutputPolicies", ("dbo.WatchOutputRuns", "dbo.WatchOutputCases",
+                                         "dbo.WatchOutputRevisions", "dbo.WatchOutputPreviews")),
+    Migration("watch-notifications/001", "agentic_itops/watch_notifications/migrations/001_notifications.sql",
+              "dbo.WatchNotificationPolicies", ("dbo.WatchNotificationEnrollment",
+                  "dbo.WatchNotificationDecisions", "dbo.WatchNotificationOutbox",
+                  "dbo.WatchNotificationAttempts", "dbo.WatchNotificationReceipts")),
+    Migration("watch-reactive/001", "agentic_itops/watch_reactive/migrations/001_watch_reactive.sql",
+              "dbo.WatchReactivePolicies", ("dbo.WatchReactiveDecisions",
+                  "dbo.WatchReactiveInvestigations", "dbo.WatchReactiveStages",
+                  "dbo.WatchReactiveCalls")),
 )
 
 
@@ -151,15 +213,16 @@ def apply_migrations(connection, root: Path, migrations=MIGRATIONS) -> list[dict
                     raise MigrationError(f"applied migration hash changed: {migration.name}")
                 receipts.append({"migration": migration.name, "sha256": digest, "status": "already-applied"})
                 continue
-            if migration.sentinel.count(".") == 2:
+            # Multi-table additions must not adopt even a partially existing schema.
+            for sentinel in (migration.sentinel, *migration.additional_sentinels):
                 phase = f"read-sentinel:{migration.name}"
-                table, column = migration.sentinel.rsplit(".", 1)
-                cursor.execute("SELECT COL_LENGTH(?,?)", table, column)
-            else:
-                phase = f"read-sentinel:{migration.name}"
-                cursor.execute("SELECT OBJECT_ID(?,N'U')", migration.sentinel)
-            if cursor.fetchone()[0] is not None:
-                raise MigrationError(f"untracked schema exists; explicit reconciliation required: {migration.name}")
+                if sentinel.count(".") == 2:
+                    table, column = sentinel.rsplit(".", 1)
+                    cursor.execute("SELECT COL_LENGTH(?,?)", table, column)
+                else:
+                    cursor.execute("SELECT OBJECT_ID(?,N'U')", sentinel)
+                if cursor.fetchone()[0] is not None:
+                    raise MigrationError(f"untracked schema exists; explicit reconciliation required: {migration.name}")
             cursor.execute("BEGIN TRANSACTION")
             try:
                 for index, batch in enumerate(batches):
@@ -239,6 +302,12 @@ def apply_grants(connection, client_ids: dict[str, str], allowlist: dict[str, di
             "(parent_id=OBJECT_ID(N'review.outbox') AND name='itops_outbox_authority_boundary') OR "
             "(parent_id=OBJECT_ID(N'dbo.consumer_application_runs') AND name='consumer_application_runs_immutable')))<>9 "
             "THROW 51022, 'Runtime authority triggers are absent or disabled', 1;"
+        )
+        cursor.execute(
+            "IF (SELECT COUNT(*) FROM sys.triggers WHERE is_disabled=0 AND is_instead_of_trigger=0 "
+            "AND parent_id=OBJECT_ID(N'dbo.consumer_stage_events') "
+            "AND name='consumer_stage_events_immutable')<>1 "
+            "THROW 51023, 'Stage journal append-only trigger is absent or disabled', 1;"
         )
         for statement in statements:
             cursor.execute(statement)

@@ -6,6 +6,7 @@ param tags object
 param principalId string
 param principalName string
 param lunaCapacity int
+param foundryAllowedFqdns array = []
 
 var token = uniqueString(subscription().id, resourceGroup().id, name)
 var accountName = 'ai-${name}-${token}'
@@ -88,6 +89,7 @@ module account 'br/public:avm/res/cognitive-services/account:0.19.0' = {
     disableLocalAuth: true
     publicNetworkAccess: 'Enabled'
     restrictOutboundNetworkAccess: true
+    allowedFqdnList: foundryAllowedFqdns
     networkAcls: {
       defaultAction: 'Allow'
       bypass: 'None'
@@ -262,12 +264,14 @@ module sql 'br/public:avm/res/sql/server:0.22.1' = {
       {
         name: 'itops'
         availabilityZone: -1
+        // Standard S2: the 24/7 synthetic stream filled Basic's 2 GB cap, and S0's
+        // 10 DTU saturated during investigations (2026-09-25).
         sku: {
-          name: 'Basic'
-          tier: 'Basic'
-          capacity: 5
+          name: 'S2'
+          tier: 'Standard'
+          capacity: 50
         }
-        maxSizeBytes: 2147483648
+        maxSizeBytes: 268435456000
         collation: 'SQL_Latin1_General_CP1_CI_AS'
         zoneRedundant: false
         requestedBackupStorageRedundancy: 'Local'

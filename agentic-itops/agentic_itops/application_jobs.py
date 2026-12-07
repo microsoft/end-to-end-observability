@@ -1,6 +1,7 @@
 """Authoritative SQL lifecycle input and immutable, resumable review projection."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import re
@@ -12,12 +13,13 @@ from .consumer.worker import JobOutcome
 from .review.contracts import ReviewError, digest as review_digest, identifier, identity_oid
 from .service_backends import OVERLAY, check_context
 from .runtime import WorkflowContext
+from .stage_journal import StageJournal
 
 
 class ApplicationJobs:
     def __init__(self, store, evidence, results, repository, runtime, scope, retained_until, *,
                  projector=None, investigation_approval=None, detector_policies=(),
-                 replacement_approval_loader=None, replacement_accounting=None):
+                 replacement_approval_loader=None, replacement_accounting=None, before_paid_call=None):
         from .investigations import approval
         self.investigation_approval = approval(investigation_approval)
         self.detector_policies = tuple(detector_policies)
@@ -25,6 +27,10 @@ class ApplicationJobs:
         self.replacement_accounting = replacement_accounting
         self.store, self.evidence, self.results = store, evidence, results
         self.repository, self.runtime, self.scope = repository, runtime, scope
+        self.before_paid_call = (before_paid_call if before_paid_call is not None
+                                 else getattr(runtime, "before_paid_call", None))
+        if self.before_paid_call is not None and not callable(self.before_paid_call):
+            raise ContractError("paid admission requires an explicit callable build guard")
         if projector is None:
             if getattr(store, "sql_server", True):
                 raise ContractError("production jobs require an explicitly bound remote result projector")
@@ -32,6 +38,7 @@ class ApplicationJobs:
         if not callable(projector):
             raise ContractError("result projector must be an explicit callable")
         self.projector = projector
+        self.stage_journal = StageJournal(store, evidence)
         self.retained_until = utc(retained_until)
         self.handlers = {"analysis": self.analysis, "reasoning": self.reasoning,
                          "postmortem": self.lifecycle, "hygiene": self.hygiene,
@@ -189,6 +196,24 @@ class ApplicationJobs:
         elif self.investigation_approval is not None:
             from .investigations import require_approval
             require_approval(self.investigation_approval, self.investigation_approval["actor_oid"])
+        if self.before_paid_call is not None:
+            self.before_paid_call()
+
+    def _paid_preflight(self, candidate):
+        self._model_approval(candidate)
+        self.stage_journal.check_schema()
+
+    @staticmethod
+    @contextmanager
+    def _record_failure(sink):
+        try:
+            yield
+        except Exception as error:
+            try:
+                sink.workflow_failed(error)
+            except Exception as persistence_error:
+                raise persistence_error from error
+            raise
 
     def _base_revision(self, incident_id):
         try:
@@ -221,6 +246,8 @@ class ApplicationJobs:
                 raise IntegrityConflict("reasoning differs from the one approved replacement")
             self._require_failed_revision(replacement_of, candidate, reference)
         base = self._base_revision(candidate["incident_id"])
+        guard()
+        self._paid_preflight(candidate)
         row, fresh = self.results.begin(lease, candidate, reference, base_revision=base,
                                         portfolio_hash=self.runtime.portfolio_hash,
                                         single_model_batch=self.investigation_approval is not None,
@@ -230,13 +257,17 @@ class ApplicationJobs:
         def guarded():
             guard()
             self._model_approval(candidate)
-        guarded()
-        result = self.runtime.analyze(
-            lease.job_id, reference, producer_key=self.scope.producer.key, run_id=self.scope.run_id,
-            analysis_revision=row["revision"], evidence_retained_until=self.retained_until, guard=guarded)
-        guarded()
-        final = persist_result(result, self.evidence)
-        self.results.finish(lease, final)
+        # Audit failure remains writable after paid approval expires; lease fencing still applies.
+        sink = self.stage_journal.bind(lease, candidate, guard=guard)
+        with self._record_failure(sink):
+            guarded()
+            result = self.runtime.analyze(
+                lease.job_id, reference, producer_key=self.scope.producer.key, run_id=self.scope.run_id,
+                analysis_revision=row["revision"], evidence_retained_until=self.retained_until,
+                guard=guarded, event_sink=sink)
+            guarded()
+            final = persist_result(result, self.evidence)
+            self.results.finish(lease, final)
         return self._next_projection(lease.job_id, final)
 
     def _replay(self, lease):
@@ -261,6 +292,10 @@ class ApplicationJobs:
                 or result["source"]["producer_key"] != self.scope.producer.key
                 or result["source"]["run_id"] != self.scope.run_id):
             raise IntegrityConflict("projection result scope/revision differs from SQL authority")
+        if result["schema_version"] == "2":
+            from .result_identity import validate_result_binding
+            reference = EvidenceRef(**row["candidate"])
+            validate_result_binding(result, strict_json(self.evidence.read(reference)), reference)
         guard()
         revision = self.projector(result)
         guard()
@@ -400,6 +435,11 @@ class ApplicationJobs:
                 closure["receipt_id"] != lease.payload.get("closure_receipt_id")
                 or digest(closure) != lease.payload.get("closure_receipt_sha256")):
             raise ContractError("postmortem closure receipt changed since the authorized trigger")
+        from .portfolio_schemas import LEGACY_CONTRACT_VERSION
+        if base["versions"].get("output_contract_version", LEGACY_CONTRACT_VERSION) != self.runtime.contract_version:
+            raise ContractError("lifecycle work cannot mix analytical contract versions")
+        guard()
+        self._paid_preflight(candidate)
         row, fresh = self.results.begin(lease, candidate, reference,
                                         base_revision=base["analysis_revision"],
                                         portfolio_hash=self.runtime.portfolio_hash,
@@ -426,38 +466,43 @@ class ApplicationJobs:
         if closure is not None:
             payload.update(closure_receipt_id=closure["receipt_id"], closure_receipt_sha256=digest(closure))
         receipts = []
-        output = self.runtime.run_lifecycle_stage(
-            name, lease.job_id, payload, {item["evidence_id"] for item in base["evidence_refs"]},
-            guard=guarded, candidate=candidate, receipt_sink=receipts.append)
-        result = strict_json(canonical(base))
-        result.update(result_id=lease.job_id, workflow_id=lease.job_id, analysis_revision=row["revision"],
-                      created_at_utc=iso(datetime.now(timezone.utc)))
-        result["stage_results"][name] = {
-            "status": "completed" if output["status"] == "completed" else "incomplete",
-            "triggered": True, "output": output, "agent_version": self.runtime.agents[name].reference.version,
-            "evidence_refs": [item["source_id"] for item in output["citations"]]}
-        if output["status"] != "completed":
-            result["status"] = "incomplete"
-        result["coverage"]["lifecycle_trigger"] = {
-            "base_result_hash": current["result_hash"], "review_etag": current["etag"],
-            "review_state": current["review_state"], "provider_receipts": receipts[0]["provider_receipts"]}
-        if closure is not None:
-            result["coverage"]["lifecycle_trigger"].update(
-                closure_receipt_id=closure["receipt_id"], closure_receipt_sha256=digest(closure))
-        for document_id, document in receipts[0]["knowledge"].items():
-            if document_id not in {ref["evidence_id"] for ref in result["evidence_refs"]}:
-                result["evidence_refs"].append({
-                    "evidence_id": document_id, "sha256": document["sha256"], "verified": True,
-                    "retained_until_utc": iso(min(self.retained_until, utc(document["retained_until_utc"])))})
-            result["knowledge_dependencies"] = sorted(set(result["knowledge_dependencies"]) | {document["publication_id"]})
-        if name == "postmortem-drafter" and output["status"] == "completed":
-            text = canonical(output).decode()
-            result["postmortem_draft"] = {
-                "draft_id": lease.job_id, "text": text, "sha256": review_digest(text),
-                "authorship": {"kind": "ai"}, "applicability": "synthetic energy utilities; operational use prohibited"}
-        guarded()
-        final = persist_result(result, self.evidence)
-        self.results.finish(lease, final)
+        sink = self.stage_journal.bind(lease, candidate, guard=guard)
+        with self._record_failure(sink):
+            output = self.runtime.run_lifecycle_stage(
+                name, lease.job_id, payload, {item["evidence_id"] for item in base["evidence_refs"]},
+                guard=guarded, candidate=candidate, receipt_sink=receipts.append, event_sink=sink)
+            result = strict_json(canonical(base))
+            result.update(result_id=lease.job_id, workflow_id=lease.job_id, analysis_revision=row["revision"],
+                          created_at_utc=iso(datetime.now(timezone.utc)))
+            result["stage_results"][name] = {
+                "status": "completed" if output["status"] == "completed" else "incomplete",
+                "triggered": True, "output": output, "agent_version": self.runtime.agents[name].reference.version,
+                "evidence_refs": [item["source_id"] for item in output["citations"]]}
+            if output["status"] != "completed":
+                result["status"] = "incomplete"
+            result["coverage"]["lifecycle_trigger"] = {
+                "base_result_hash": current["result_hash"], "review_etag": current["etag"],
+                "review_state": current["review_state"], "provider_receipts": receipts[0]["provider_receipts"]}
+            if closure is not None:
+                result["coverage"]["lifecycle_trigger"].update(
+                    closure_receipt_id=closure["receipt_id"], closure_receipt_sha256=digest(closure))
+            for document_id, document in receipts[0]["knowledge"].items():
+                if document_id not in {ref["evidence_id"] for ref in result["evidence_refs"]}:
+                    result["evidence_refs"].append({
+                        "evidence_id": document_id, "sha256": document["sha256"], "verified": True,
+                        "retained_until_utc": iso(min(self.retained_until, utc(document["retained_until_utc"])))})
+                result["knowledge_dependencies"] = sorted(set(result["knowledge_dependencies"]) | {document["publication_id"]})
+            if name == "postmortem-drafter" and output["status"] == "completed":
+                text = canonical(output).decode()
+                result["postmortem_draft"] = {
+                    "draft_id": lease.job_id, "text": text, "sha256": review_digest(text),
+                    "authorship": {"kind": "ai"}, "applicability": "synthetic energy utilities; operational use prohibited"}
+            guarded()
+            if result["schema_version"] == "2":
+                from .result_identity import bind_result_identity
+                bind_result_identity(result, candidate, reference)
+            final = persist_result(result, self.evidence)
+            self.results.finish(lease, final)
         return self._next_projection(lease.job_id, final)
 
     def lifecycle_requested(self, lease, guard):

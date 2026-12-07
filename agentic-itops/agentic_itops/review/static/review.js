@@ -36,6 +36,11 @@ async function callApi(route, options = {}) {
     statusNode.textContent = response.ok
       ? "Receipt received. Review the persisted state below; no operational action was performed."
       : `Request failed (${response.status}). No success is implied.`;
+    if (response.ok && result.journal_status) {
+      statusNode.textContent = result.workflow_status === "failed"
+        ? "Failed workflow. Retained validated stages are partial outcomes only; acceptance is unavailable."
+        : "Incomplete diagnostic view. Validated stages do not imply overall success; acceptance is unavailable.";
+    }
     if (response.headers.get("ETag")) result.etag = response.headers.get("ETag");
     resultNode.textContent = JSON.stringify(result, null, 2);
     return response.ok;

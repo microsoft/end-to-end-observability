@@ -5,12 +5,18 @@ from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
+import sys
 from urllib.parse import urlsplit
 
 from azure.ai.projects import AIProjectClient
 from azure.core.exceptions import AzureError
 from azure.identity import AzureCliCredential
 from openai import APIError
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from agentic_itops.registration import PORTFOLIO_MODEL_DEPLOYMENTS
 
 
 def check_endpoint(endpoint: str) -> str:
@@ -49,12 +55,22 @@ def check_openai_endpoint(endpoint: str) -> str:
     return endpoint.rstrip("/") + "/"
 
 
+def check_model_deployment(name: str) -> str:
+    if name not in PORTFOLIO_MODEL_DEPLOYMENTS:
+        raise ValueError("Expected an approved portfolio model deployment")
+    return name
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-endpoint", type=check_endpoint, required=True)
     parser.add_argument("--openai-endpoint", type=check_openai_endpoint, required=True)
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--model-deployment", type=check_model_deployment, default="gpt-5-6-luna",
+        help="approved portfolio model deployment: " + ", ".join(sorted(PORTFOLIO_MODEL_DEPLOYMENTS)),
+    )
     args = parser.parse_args()
     if (
         urlsplit(args.project_endpoint).hostname.removesuffix(".services.ai.azure.com")
@@ -64,6 +80,7 @@ def main() -> None:
     report = {
         "scope": "foundation-only",
         "identity": "explicit Azure CLI operator; not consumer managed identity",
+        "model_deployment": args.model_deployment,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "status": "running",
         "maximum_model_requests": 2,
@@ -82,15 +99,22 @@ def main() -> None:
                 ) as project:
                     with project.get_openai_client(max_retries=0, timeout=60.0) as client:
                         response = client.responses.create(
-                            model="gpt-5-6-luna",
+                            model=args.model_deployment,
                             input="Reply with exactly FOUNDATION_READY and nothing else.",
                             max_output_tokens=2048,
                             store=False,
                         )
+                        if response.status == "completed" and (
+                            not response.output_text.strip()
+                            or response.usage is None
+                            or not response.usage.input_tokens
+                            or not response.usage.output_tokens
+                        ):
+                            raise ValueError(f"{args.model_deployment} response completed without output or usage")
                         if response.status != "completed" or response.output_text.strip() != "FOUNDATION_READY":
-                            raise ValueError("Luna response did not complete with the expected readiness marker")
-                        if response.usage is None:
-                            raise ValueError("Luna response omitted usage accounting")
+                            raise ValueError(
+                                f"{args.model_deployment} response did not complete with the expected readiness marker"
+                            )
                         report["results"]["responses"] = {
                             "model": response.model,
                             "status": response.status,

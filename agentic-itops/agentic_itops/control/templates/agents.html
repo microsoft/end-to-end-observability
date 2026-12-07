@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Agents{% endblock %}
+{% block body %}
+<header class="page"><span class="pico">🤖</span><div><h1>Agents</h1><p>The nine-agent reactive team: what each one does, when it last worked, and what it last concluded.</p></div></header>
+
+<section class="agents">
+  {% for a in agents %}
+  <article class="agent a-{{ a.key }}">
+    <div class="aicon a-{{ a.key }}">{{ a.icon }}</div>
+    <h3>{{ a.name }}</h3><p class="role">{{ a.role }}</p>
+    <div class="arow">
+      {% if a.live %}<span class="chip live"><i></i>LIVE</span>{% elif a.last %}<span class="chip idle">IDLE</span>{% else %}<span class="chip off">ON DEMAND</span>{% endif %}
+      <svg class="ring a-{{ a.key }}" viewBox="0 0 36 36" aria-label="completion rate">
+        <circle class="bg" cx="18" cy="18" r="15"/>
+        <circle class="fg" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="{{ a.rate or 0 }} 100"/>
+        <text x="18" y="21">{{ a.rate if a.rate is not none else '–' }}{{ '%' if a.rate is not none }}</text>
+      </svg>
+    </div>
+    <div class="big">{{ a.runs }}<small>RUNS · 7 DAYS</small></div>
+    <svg class="bar" viewBox="0 0 100 4" preserveAspectRatio="none"><rect class="bg" width="100" height="4" rx="2"/><rect class="fg a-{{ a.key }}" width="{{ [a.runs * 10, 100]|min }}" height="4" rx="2"/></svg>
+    <dl><dt>MODEL</dt><dd><code>gpt-5.6-luna</code></dd><dt>LAST RUN</dt><dd>{{ a.ago }}</dd></dl>
+    {% if a.last_line %}<p class="last">“{{ a.last_line }}”</p>{% endif %}
+  </article>
+  {% endfor %}
+</section>
+
+<section class="grid-3">
+  <div class="panel stat"><label>AGENT RUNS · 7 DAYS</label><strong>{{ runs }}</strong></div>
+  <div class="panel stat"><label>MOST ACTIVE</label><strong class="t-orange">{{ busiest.name if busiest else '—' }}</strong></div>
+  <div class="panel stat"><label>COMPLETION RATE</label><strong class="t-green">{{ rate if rate is not none else '—' }}{{ '%' if rate is not none }}</strong></div>
+</section>
+<p class="note">Postmortem Drafter runs only after a human closes an investigation. Alert Hygiene runs on request. The model is the project's Foundry deployment.</p>
+{% endblock %}

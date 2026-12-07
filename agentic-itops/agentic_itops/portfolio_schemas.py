@@ -13,7 +13,9 @@ import json
 from typing import Any, Collection
 
 
-CONTRACT_VERSION = "us93-portfolio-v1"
+LEGACY_CONTRACT_VERSION = "us93-portfolio-v1"
+CONTRACT_VERSION = "us93-portfolio-v2"
+CONTRACT_VERSIONS = (LEGACY_CONTRACT_VERSION, CONTRACT_VERSION)
 INDUSTRIES = (
     "energy_utilities", "manufacturing", "financial_services", "healthcare",
     "retail_supply_chain", "public_sector",
@@ -150,11 +152,17 @@ _SCHEMAS = {
 }
 
 
-def output_schema(agent_name: str) -> dict:
+def output_schema(agent_name: str, *, contract_version: str = CONTRACT_VERSION) -> dict:
     """Return an independent strict JSON schema; unknown agents are errors."""
+    if contract_version not in CONTRACT_VERSIONS:
+        raise PortfolioError("unsupported portfolio output contract version")
     if agent_name not in _SCHEMAS:
         raise PortfolioError(f"unknown agent: {agent_name}")
-    return deepcopy(_SCHEMAS[agent_name])
+    schema = deepcopy(_SCHEMAS[agent_name])
+    if contract_version == CONTRACT_VERSION and agent_name in ("ops-orchestrator", "triage-dedup"):
+        del schema["properties"]["incident_fingerprint"]
+        schema["required"].remove("incident_fingerprint")
+    return schema
 
 
 def validate_schema(schema: dict) -> None:
@@ -277,6 +285,7 @@ class ValidatedStage:
 
 def validate_stage_output(
     agent_name: str, value: dict, *, known_citations: Collection[str] | None = None,
+    contract_version: str = CONTRACT_VERSION,
 ) -> ValidatedStage:
     """Validate a candidate, optionally checking citation IDs against a trusted set.
 
@@ -286,7 +295,7 @@ def validate_stage_output(
     """
     from jsonschema import Draft202012Validator
 
-    schema = output_schema(agent_name)
+    schema = output_schema(agent_name, contract_version=contract_version)
     try:
         canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
         Draft202012Validator(schema).validate(value)

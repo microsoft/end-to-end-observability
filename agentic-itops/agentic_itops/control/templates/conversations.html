@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Conversations{% endblock %}
+{% block body %}
+<div class="chat">
+  <aside class="threads">
+    <div class="th-head"><h2>Investigations</h2><small>Agent conversations</small>
+      <input id="filter" type="search" placeholder="Filter by asset or text…" aria-label="Filter investigations"></div>
+    {% for c in cards %}
+    <a class="thread {{ 'on' if current and c.id == current.id }}" href="{{ url_for('conversations', incident_id=c.id) }}" data-text="{{ (c.entity ~ ' ' ~ c.summary)|lower }}">
+      <span class="pill sev-{{ c.severity }}">{{ c.severity }}</span>
+      <div><b>{{ c.entity }}</b>{% if c.ot %} <span class="pill ot">OT</span>{% endif %}{% if c.real %} <span class="pill real">Zava · real non-prod</span>{% endif %}<small>{{ c.when }} · {{ c.state }}</small></div>
+    </a>
+    {% else %}<p class="empty">No investigations yet.</p>{% endfor %}
+  </aside>
+
+  {% if current %}
+  <section class="room">
+    <div class="room-head">
+      <div><h2>{{ current.entity }} {% if current.ot %}<span class="pill ot">OT asset · escalation only</span>{% endif %}{% if current.real %}<span class="pill real">Zava Learning · real non-prod · read-only</span>{% endif %}</h2>
+        <small>{{ current.when }} · {{ current.short }}… · revision {{ current.revision }}</small></div>
+      {% if review_origin %}<a class="btn" href="{{ review_origin }}/" target="_blank" rel="noopener">Accept / close in Review ↗</a>{% endif %}
+    </div>
+    <ol class="story">
+      {% for s in story %}<li class="tone-{{ s.tone }}"><i></i><b>{{ s.label }}</b><small>{{ s.text }}</small></li>{% endfor %}
+    </ol>
+    <p class="gist">{{ current.summary }}</p>
+
+    <div class="msgs" id="msgs">
+      <div class="daysep"><span>Investigation · {{ current.when }}</span></div>
+      {% for t in turns %}
+      <div class="msg">
+        <div class="av a-{{ t.key }}">{{ t.icon }}</div>
+        <div class="bubble">
+          <div class="who"><b class="t-{{ t.key }}">{{ t.name }}</b><small>{{ t.role }}</small>{% if t.status != 'completed' %}<span class="pill warn">{{ t.status }}</span>{% endif %}</div>
+          <p>{{ t.headline }}</p>
+          {% if t.bullets %}<ul>{% for b in t.bullets %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+          <details><summary>Evidence{% if t.citations %} · {{ t.citations|length }} citation(s){% endif %}{% if t.gaps %} · {{ t.gaps|length }} gap(s){% endif %}</summary>
+            {% if t.citations %}<p class="cites">{% for c in t.citations %}<code>{{ c }}</code>{% endfor %}</p>{% endif %}
+            {% if t.gaps %}<ul class="gaps">{% for gp in t.gaps %}<li>{{ gp }}</li>{% endfor %}</ul>{% endif %}
+            <pre>{{ t.raw|tojson(indent=2) }}</pre>
+          </details>
+        </div>
+      </div>
+      {% endfor %}
+
+      {% if thread %}<div class="daysep"><span>Operator Q&amp;A</span></div>{% endif %}
+      {% for q in thread %}
+      <div class="msg me"><div class="bubble"><p>{{ q.question }}</p><small>{{ q.at_utc[:16]|replace('T', ' ') }} UTC</small></div></div>
+      <div class="msg"><div class="av a-ops-orchestrator">🧭</div>
+        <div class="bubble"><div class="who"><b class="t-ops-orchestrator">Ops Orchestrator</b><small>answer</small></div>
+          <p class="pre">{{ q.answer or ('(failed) ' if q.status == 'failed' else '(pending)') }}</p></div></div>
+      {% endfor %}
+    </div>
+
+    {% if ask_enabled and can_write %}
+    <form class="ask" id="ask" data-url="{{ url_for('api_ask', incident_id=current.id) }}" data-csrf="{{ csrf }}">
+      <input name="question" maxlength="600" autocomplete="off" placeholder="Ask the orchestrator about this investigation, e.g. “Why no runbook?” or “What should the on-shift operator check first?”">
+      <button type="submit">Ask</button>
+      <small id="quota">{{ qa.today }}/{{ qa.daily_limit }} today · ${{ '%.2f'|format(qa.spent_usd) }} of ${{ '%.0f'|format(qa.cap_usd) }} this month · grounded on this record only</small>
+    </form>
+    {% elif not ask_enabled %}<p class="note">Q&amp;A is not configured on this deployment.</p>
+    {% else %}<p class="note">Viewer role: asking questions requires Analyst, Reviewer or Operator.</p>{% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

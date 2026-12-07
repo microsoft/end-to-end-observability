@@ -1,4 +1,5 @@
 name: industry-signal-pack
+output_contract_version: us93-portfolio-v2
 display_name: Industry Signal Pack
 model: gpt-4o
 temperature: 0.2

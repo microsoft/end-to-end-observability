@@ -32,16 +32,23 @@ def approved_search_binding(snapshot_id):
 class WorkflowKnowledge:
     def __init__(self, settings, credential, repository, ledger, scope,
                  *, parent_ledger=None, retriever_type=ApprovedKnowledgeRetriever,
-                 embedding_type=ManagedIdentityEmbedding):
+                 embedding_type=ManagedIdentityEmbedding, domain=None):
         self.settings, self.credential, self.repository = settings, credential, repository
         self.ledger, self.scope = ledger, scope
+        # Domain mode retrieves approved lessons from earlier source runs of the
+        # same producer+domain; it requires an explicit configured domain scope.
+        if domain is not None and (scope.producer.key, domain) not in settings.domain_sources:
+            raise ContractError("domain knowledge requires an explicit configured domain scope")
+        self.domain = domain
         self.parent_ledger = parent_ledger
         self.retriever_type, self.embedding_type = retriever_type, embedding_type
+        self._results = {}
 
-    @staticmethod
-    def within_context(document, context):
+    def within_context(self, document, context):
         actual, permitted = document["source"], context.candidate["source"]
-        return (all(actual[key] == permitted[key] for key in ("producer_key", "run_id", "domain"))
+        keys = ("producer_key", "domain") if self.domain is not None else ("producer_key", "run_id", "domain")
+        return (all(actual[key] == permitted[key] for key in keys)
+                and (self.domain is None or actual["domain"] == self.domain)
                 and set(actual["surfaces"]).issubset(permitted["surfaces"]))
 
     def __call__(self, context):
@@ -57,6 +64,30 @@ class WorkflowKnowledge:
         request = {"query": query, "producer_key": self.scope.producer.key,
                    "run_id": self.scope.run_id, "snapshot_id": self.settings.snapshot_id}
         Draft202012Validator(SEARCH_REQUEST_SCHEMA).validate(request)
+        # The query is deterministic per workflow, so later stages (e.g. the
+        # postmortem) reuse the first retrieval instead of re-embedding it.
+        key = (context.workflow_id, query)
+        result = self._results.get(key)
+        if result is None:
+            if any(cached[0] != context.workflow_id for cached in self._results):
+                self._results.clear()
+            result = self._results[key] = self._fetch(context, query, request)
+        result = {**result, "documents": [
+            document for document in result["documents"] if self.within_context(document, context)],
+            "rejected_documents": []}
+        source_ids = {item["event_id"] for item in candidate["evidence_refs"]}
+        for document in result["documents"]:
+            doc_id = document["doc_id"]
+            if doc_id in source_ids:
+                raise ContractError("retrieved document cannot shadow an observation ID")
+            previous = context.knowledge.get(doc_id)
+            if previous is not None and previous != document:
+                raise ContractError("a retrieved document changed within this immutable workflow")
+            context.knowledge[doc_id] = strict_json(canonical(document))
+        self.guard(context)
+        return result
+
+    def _fetch(self, context, query, request):
         embedding = self.embedding_type(
             self.settings, BudgetLedgerEmbeddingGate(
                 self.ledger, workflow_id=context.workflow_id,
@@ -65,24 +96,16 @@ class WorkflowKnowledge:
             credential=self.credential)
         retriever = self.retriever_type(self.settings, embedding, self.repository, credential=self.credential)
         try:
-            result = retriever.handle(request)
+            if self.domain is None:
+                result = retriever.handle(request)
+            else:
+                result = retriever.retrieve(
+                    query, producer_key=self.scope.producer.key, snapshot_id=self.settings.snapshot_id,
+                    domain=self.domain)
             Draft202012Validator(SEARCH_OUTPUT_SCHEMA).validate(result)
-            # The provider's bounded top-three request is producer/run scoped.
-            # Do not expose another review domain's content or rejected IDs.
-            result = {**result, "documents": [
-                document for document in result["documents"] if self.within_context(document, context)],
-                "rejected_documents": []}
-            source_ids = {item["event_id"] for item in candidate["evidence_refs"]}
-            for document in result["documents"]:
-                doc_id = document["doc_id"]
-                if doc_id in source_ids:
-                    raise ContractError("retrieved document cannot shadow an observation ID")
-                previous = context.knowledge.get(doc_id)
-                if previous is not None and previous != document:
-                    raise ContractError("a retrieved document changed within this immutable workflow")
-                context.knowledge[doc_id] = strict_json(canonical(document))
-            self.guard(context)
-            return result
+            # The provider's bounded top-three request is producer/run scoped;
+            # __call__ filters out other review domains' content and rejected IDs.
+            return strict_json(canonical(result))
         finally:
             # SDK clients are per invocation; the explicitly selected shared UAMI
             # credential is owned by the host and must not be closed here.
@@ -101,7 +124,8 @@ class WorkflowKnowledge:
             for start in range(0, len(documents), 3):
                 retriever.guard_documents(
                     documents[start:start + 3], producer_key=self.scope.producer.key,
-                    run_id=self.scope.run_id, snapshot_id=self.settings.snapshot_id)
+                    run_id=None if self.domain is not None else self.scope.run_id,
+                    snapshot_id=self.settings.snapshot_id, domain=self.domain)
         finally:
             retriever.client.close()
 

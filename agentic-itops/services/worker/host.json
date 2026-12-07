@@ -1,8 +1,15 @@
 {
   "version": "2.0",
-  "functionTimeout": "00:03:00",
+  "functionTimeout": "00:30:00",
   "logging": {
-    "logLevel": {"default": "Warning", "Host.Results": "Information"},
-    "applicationInsights": {"samplingSettings": {"isEnabled": true}}
+    "logLevel": {
+      "default": "Warning",
+      "Host.Results": "Information",
+      "Function.watch_investigate_reactive.User": "Information",
+      "Function.watch_reactive_audit.User": "Information"
+    },
+    "applicationInsights": {
+      "samplingSettings": {"isEnabled": true, "excludedTypes": "Trace"}
+    }
   }
 }

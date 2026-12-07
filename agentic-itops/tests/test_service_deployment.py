@@ -69,6 +69,108 @@ def environment(value, raw):
     }
 
 
+def test_journal_overlapping_saves_do_not_share_staging_file(workspace, monkeypatch):
+    path = workspace / "journal.json"
+    first, second = Journal(path), Journal(path)
+    replace = Path.replace
+    staging_paths = []
+
+    def overlap(staging, target):
+        staging_paths.append(staging)
+        if len(staging_paths) == 1:
+            second.save("writer", {"id": 2})
+        return replace(staging, target)
+
+    monkeypatch.setattr(Path, "replace", overlap)
+    first.save("writer", {"id": 1})
+    assert len(set(staging_paths)) == 2
+    assert json.loads(path.read_text())["writer"]["id"] == 1
+    assert not list(workspace.glob("*.new"))
+
+
+@pytest.mark.parametrize("failure", ["serialization", "fsync", "replace"])
+def test_journal_failed_save_preserves_committed_state(workspace, monkeypatch, failure):
+    import deployment.bootstrap as bootstrap
+
+    journal = Journal(workspace / "journal.json")
+    journal.save("committed", {"id": 1})
+    before = journal.path.read_bytes()
+    value = {"id": object()} if failure == "serialization" else {"id": 2}
+    if failure == "fsync":
+        monkeypatch.setattr(bootstrap.os, "fsync", Mock(side_effect=OSError("fsync failed")))
+    elif failure == "replace":
+        monkeypatch.setattr(Path, "replace", Mock(side_effect=FileNotFoundError("rename failed")))
+    with pytest.raises((TypeError, OSError)):
+        journal.save("uncommitted", value)
+    assert journal.path.read_bytes() == before
+    assert journal.data == {"committed": {"id": 1}}
+    assert not list(workspace.glob("*.new"))
+
+
+def test_durable_bootstrap_claim_blocks_reexecution_after_failure(workspace, monkeypatch):
+    import deployment.bootstrap as bootstrap
+
+    value = manifest()
+    raw = json.dumps(value).encode()
+    (workspace / "bootstrap-manifest.json").write_bytes(raw)
+    for key, data in environment(value, raw).items():
+        monkeypatch.setenv(key, data)
+    monkeypatch.setenv("ITOPS_BOOTSTRAP_ATTEMPT_ID", str(uuid4()))
+    state = workspace / "state"
+    dns = Mock(side_effect=BootstrapError("test stop before network"))
+    monkeypatch.setattr(bootstrap, "private_dns", dns)
+    with pytest.raises(BootstrapError, match="test stop before network"):
+        _run_locked(workspace, state)
+    journal = state / f"{value['deployment_id']}.json"
+    claim = state / f"{value['deployment_id']}.claim"
+    before, claimed = journal.read_bytes(), claim.read_bytes()
+    for _ in range(2):
+        monkeypatch.setenv("ITOPS_BOOTSTRAP_ATTEMPT_ID", str(uuid4()))
+        with pytest.raises(bootstrap.BootstrapClaimed, match="explicit reconciliation"):
+            _run_locked(workspace, state)
+        assert journal.read_bytes() == before
+        assert claim.read_bytes() == claimed
+    dns.assert_called_once()
+
+
+def test_duplicate_bootstrap_process_cannot_overwrite_owner_journal(monkeypatch, capsys):
+    import deployment.bootstrap as bootstrap
+
+    monkeypatch.setenv("ITOPS_BOOTSTRAP_AUTHORIZED", "true")
+    monkeypatch.setattr(bootstrap, "ThreadingHTTPServer", Mock())
+    monkeypatch.setattr(bootstrap.threading, "Thread", Mock())
+    monkeypatch.setattr(bootstrap, "run", Mock(side_effect=bootstrap.BootstrapClaimed("execution already claimed")))
+    load = Mock(side_effect=AssertionError("duplicate must not rewrite the owner's journal"))
+    monkeypatch.setattr(bootstrap, "load_manifest", load)
+    monkeypatch.setattr(bootstrap.time, "sleep", Mock(side_effect=KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        bootstrap.main()
+    assert json.loads(capsys.readouterr().out)["error_type"] == "BootstrapClaimed"
+    load.assert_not_called()
+
+
+def test_completed_bootstrap_receipt_replay_is_read_only(workspace, monkeypatch):
+    import deployment.bootstrap as bootstrap
+
+    value = manifest()
+    raw = json.dumps(value).encode()
+    (workspace / "bootstrap-manifest.json").write_bytes(raw)
+    for key, data in environment(value, raw).items():
+        monkeypatch.setenv(key, data)
+    monkeypatch.setenv("ITOPS_BOOTSTRAP_ATTEMPT_ID", str(uuid4()))
+    state = workspace / "state"
+    journal = Journal(state / f"{value['deployment_id']}.json")
+    journal.save("manifest", {"sha256": sha256(raw).hexdigest()})
+    journal.save("bootstrap", {"state": "complete"})
+    before = journal.path.read_bytes()
+    dns = Mock(side_effect=AssertionError("completed receipt replay must not contact services"))
+    monkeypatch.setattr(bootstrap, "private_dns", dns)
+    assert _run_locked(workspace, state) == {"state": "complete"}
+    assert journal.path.read_bytes() == before
+    assert not list(state.glob("*.claim"))
+    dns.assert_not_called()
+
+
 @pytest.mark.parametrize("sql,expected", [
     ("SELECT 1;\nGO\nSELECT 2;\n", ["SELECT 1;", "SELECT 2;"]),
     ("SELECT 1;\ngo -- note\nSELECT 2;", ["SELECT 1;", "SELECT 2;"]),
@@ -312,7 +414,10 @@ def test_packages_are_byte_deterministic_and_linux_safe(workspace):
                 assert migration.path in archive.namelist()
         assert "deployment/sql/001_runtime_boundaries.sql" not in archive.namelist()
         assert "requirements.txt" in archive.namelist()
-        assert all("\\" not in name and not name.startswith(".") for name in archive.namelist())
+        assert all("\\" not in name and (not name.startswith(".") or name.startswith(".release/"))
+                   for name in archive.namelist())
+        assert {name for name in archive.namelist() if name.startswith(".release/")} == {
+            ".release/package.json", ".release/manifest.json"}
         assert all(part not in name for name in archive.namelist() for part in
                    (".azure", ".venv", "__pycache__", "local.settings", ".build", "tests/"))
         assert b"pytest" not in archive.read("requirements.txt")
@@ -337,14 +442,46 @@ def test_staging_rejects_extra_capture(workspace):
         stage(workspace, {"requirements.txt": b""})
 
 
-def test_runtime_artifacts_require_named_explicit_inputs(workspace):
+@pytest.mark.parametrize("name", [
+    "runtime.json", "watch-recipe-execution-plan.json", "watch-recipe-registration-plan.json",
+    "watch-recipe-registration-receipt.json", "watch-recipes/" + "a" * 64 + ".json",
+    "watch-compressor-agent-registration-plan.json",
+    "watch-compressor-agent-registration-receipt.json",
+])
+def test_runtime_artifacts_require_named_explicit_inputs(workspace, name):
     artifact = workspace / "config.json"
     artifact.write_text("{}")
     files = {}
-    add_artifacts(files, [f"runtime.json={artifact}"])
-    assert files == {".runtime/runtime.json": b"{}"}
+    add_artifacts(files, [f"{name}={artifact}"])
+    assert files == {f".runtime/{name}": b"{}"}
     with pytest.raises(ValueError):
         add_artifacts({}, [f"token.json={artifact}"])
+
+
+@pytest.mark.parametrize("name", [
+    "watch-compressor-agent-budget.json",
+    "watch-compressor-agent-registration-plan-2.json",
+    "watch-compressor-agent-registration-receipt.json/extra",
+    "../watch-compressor-agent-registration-plan.json",
+])
+def test_compressor_artifacts_require_exact_registration_names(workspace, name):
+    artifact = workspace / "config.json"
+    artifact.write_text("{}")
+    with pytest.raises(ValueError, match="approved runtime filename"):
+        add_artifacts({}, [f"{name}={artifact}"])
+
+
+@pytest.mark.parametrize("name", [
+    "watch-recipes/../../runtime.json", "watch-recipes/case.json",
+    "watch-recipes/" + "A" * 64 + ".json", "watch-recipes/" + "a" * 63 + ".json",
+    "watch-recipes/" + "a" * 64 + ".json/extra",
+    "watch-recipes\\" + "a" * 64 + ".json",
+])
+def test_recipe_documents_require_explicit_hash_addresses(workspace, name):
+    artifact = workspace / "case.json"
+    artifact.write_text("{}")
+    with pytest.raises(ValueError, match="approved runtime filename"):
+        add_artifacts({}, [f"{name}={artifact}"])
 
 
 def test_onedeploy_is_private_bearer_remote_build_and_receipt_bound(workspace, monkeypatch):
@@ -390,6 +527,8 @@ def test_operator_dry_run_plan_binds_zip_and_original_admin(workspace):
     assert plan["restore_sql_admin_object_id"] == original
     assert plan["package_sha256"] == sha256(package.read_bytes()).hexdigest()
     assert "temporary-sql-admin" in plan["operations"]
+    assert "conditionally-enable-disarmed-bootstrap" in plan["operations"]
+    assert "restore-original-disabled-state" in plan["operations"]
 
 
 @pytest.mark.parametrize("failure", [
@@ -403,7 +542,7 @@ def test_operator_elevates_only_after_upload_and_restores_on_failure(workspace, 
     plan = {"bootstrap_site_id": "/owned/site", "sql_admin_id": "/owned/sql/admin",
             "temporary_sql_admin_object_id": bootstrap_oid, "restore_sql_admin_object_id": original,
             "manifest_sha256": "0" * 64, "package_sha256": sha256(b"zip").hexdigest()}
-    site = {"properties": {"virtualNetworkSubnetId": "/owned/subnets/web-integration", "state": "Stopped"},
+    site = {"properties": {"virtualNetworkSubnetId": "/owned/subnets/web-integration", "state": "Stopped", "enabled": True},
             "identity": {"userAssignedIdentities": {
         "/owned/id": {"principalId": bootstrap_oid, "clientId": value["bootstrap_client_id"]}
     }}}
@@ -438,7 +577,8 @@ def test_operator_elevates_only_after_upload_and_restores_on_failure(workspace, 
                 attempt = operator.settings.call_args.args[1]["ITOPS_BOOTSTRAP_ATTEMPT_ID"]
                 return Mock(status_code=200, json=Mock(return_value={
                     "manifest": {"sha256": plan["manifest_sha256"]}, "attempt": {"id": attempt},
-                    "bootstrap": {"state": "failed"},
+                    "bootstrap": {"state": "failed", "error_type": "MigrationError",
+                                  "reason": '{"phase":"apply:application-stage/001:1","categories":["syntax"]}'},
                 }))
             if "/config/web" in url:
                 return Mock(json=Mock(return_value={"properties": {
@@ -478,6 +618,13 @@ def test_operator_elevates_only_after_upload_and_restores_on_failure(workspace, 
     else:
         assert operator.set_admin.call_args_list[0].args[1]["sid"] == bootstrap_oid
         assert operator.set_admin.call_args_list[-1].args[1]["sid"] == original
+        retained = Journal(journal.path).data["bootstrap-failure"]
+        assert retained["manifest"]["sha256"] == plan["manifest_sha256"]
+        assert retained["bootstrap"] == {
+            "state": "failed", "error_type": "MigrationError",
+            "reason": '{"phase":"apply:application-stage/001:1","categories":["syntax"]}',
+        }
+        assert retained["attempt"]["id"]
         assert journal.data["admin-window"]["state"] == "restored"
     if failure == "always-off":
         operator.settings.assert_not_called()
@@ -507,6 +654,33 @@ def test_bootstrap_health_host_survives_disarmed_or_invalid_authorization(monkey
     else:
         run.assert_not_called()
         load.assert_not_called()
+
+
+@pytest.mark.parametrize("filename,expected", [
+    ("/tmp/private-root/bootstrap-manifest.json", "bootstrap-manifest.json"),
+    ("/tmp/private-root/credential-secret", "other"),
+])
+def test_bootstrap_io_failure_has_bounded_frames_without_paths_or_exception_payload(
+        monkeypatch, capsys, filename, expected):
+    import deployment.bootstrap as bootstrap
+    monkeypatch.setenv("ITOPS_BOOTSTRAP_AUTHORIZED", "true")
+    monkeypatch.setattr(bootstrap, "ThreadingHTTPServer", Mock())
+    monkeypatch.setattr(bootstrap.threading, "Thread", Mock())
+    monkeypatch.setattr(bootstrap, "run", Mock(side_effect=FileNotFoundError(2, "private payload", filename)))
+    monkeypatch.setattr(bootstrap, "load_manifest", Mock(side_effect=BootstrapError("invalid authorization")))
+    monkeypatch.setattr(bootstrap.time, "sleep", Mock(side_effect=KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        bootstrap.main()
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert result["error_type"] == "FileNotFoundError"
+    assert result["io_errno"] == 2
+    assert result["io_file"] == expected
+    assert 1 <= len(result["frames"]) <= 8
+    assert all(set(frame) == {"module", "line"} for frame in result["frames"])
+    assert filename not in output
+    assert "credential-secret" not in output
+    assert "private payload" not in output
 
 
 @pytest.mark.parametrize("absolute_location", [True, False])
@@ -835,6 +1009,44 @@ def test_application_cross_column_check_is_a_table_constraint():
     assert "projected bit NOT NULL CHECK" not in text
 
 
+@pytest.mark.parametrize("state,code,message,category", [
+    ("28000", "18456", "Login failed token=secret-value", "authentication"),
+    ("08001", "10060", "Connection failed timeout password=secret-value", "connection"),
+    ("HYT00", "0", "Login timeout expired", "timeout"),
+])
+def test_bootstrap_sql_diagnostics_retain_suppressed_native_connection_codes(state, code, message, category):
+    from deployment.migrate import sql_failure_metadata
+    native = RuntimeError(state, f"[{state}] {message} ({code}) (SQLDriverConnect)")
+    mapped = RuntimeError("Connection operation failed")
+    mapped.__context__ = native
+    mapped.__suppress_context__ = True
+    result = sql_failure_metadata(mapped)
+    assert result["sql_states"] == [state]
+    assert result["native_codes"] == [code]
+    assert category in result["categories"]
+    assert "secret-value" not in json.dumps(result)
+    assert message not in json.dumps(result)
+
+
+def test_bootstrap_sql_diagnostics_bound_cycles_causes_and_output():
+    from deployment.migrate import sql_failure_metadata
+    outer, inner = RuntimeError("opaque"), RuntimeError("opaque")
+    outer.__context__, inner.__context__ = inner, outer
+    inner.sqlstate, inner.native_code = "28000", 18456
+    assert sql_failure_metadata(outer)["native_codes"] == ["18456"]
+    chain = [RuntimeError("opaque") for _ in range(5)]
+    for left, right in zip(chain, chain[1:]):
+        left.__cause__ = right
+    chain[-1].sqlstate = "HYT00"
+    assert sql_failure_metadata(chain[0])["sql_states"] == []
+    outer.__cause__ = RuntimeError("opaque")
+    assert sql_failure_metadata(outer)["sql_states"] == []
+    many = RuntimeError(" ".join(f"NativeError={code} syntax near 'column{code}'" for code in range(20)))
+    result = sql_failure_metadata(many)
+    assert len(result["native_codes"]) == len(result["source_token_sha256"]) == 8
+    assert "column" not in json.dumps(result)
+
+
 def test_search_existing_schema_accepts_defaults_but_rejects_changed_contract():
     value = manifest()
     value["search_index"] = {"name": "agentic-itops-knowledge", "fields": [{"name": "id", "key": True}]}
@@ -887,11 +1099,17 @@ def test_release_bundle_requires_named_runtime_artifacts(workspace, service):
     validate_function_zip(path.read_bytes(), service)
 
 
-def test_runtime_artifact_rejects_nested_credentials(workspace):
+@pytest.mark.parametrize("name", [
+    "runtime.json", "watch-recipe-execution-plan.json", "watch-recipe-registration-plan.json",
+    "watch-recipe-registration-receipt.json", "watch-recipes/" + "a" * 64 + ".json",
+    "watch-compressor-agent-registration-plan.json",
+    "watch-compressor-agent-registration-receipt.json",
+])
+def test_runtime_artifact_rejects_nested_credentials(workspace, name):
     path = workspace / "credential.json"
     path.write_text(json.dumps({"provider": {"client_secret": "fictional"}}))
     with pytest.raises(ValueError, match="credentials"):
-        add_artifacts({}, [f"runtime.json={path}"])
+        add_artifacts({}, [f"{name}={path}"])
 
 
 @pytest.mark.parametrize("matching_hostnames", [True, False])
@@ -1020,6 +1238,34 @@ def test_preflight_deployment_manifest_cannot_mix_privileged_work(workspace):
         path.write_bytes(raw)
         with pytest.raises(BootstrapError):
             load_manifest(path, environment(value, raw))
+
+
+def test_worker_only_deployment_is_explicit_and_does_not_authorize_other_work(workspace):
+    value = manifest()
+    value["operations"] = ["deploy-worker"]
+    value["packages"] = [{
+        "service": "worker", "file": "packages/worker.zip", "sha256": "a" * 64,
+        "scm_host": "func-worker-gcjgvzpp44b4i.scm.azurewebsites.net",
+    }]
+    path = workspace / "manifest.json"
+    raw = json.dumps(value).encode()
+    path.write_bytes(raw)
+    assert load_manifest(path, environment(value, raw)) == value
+    for operations in (["deploy-worker", "migrate"], ["deploy-worker", "secrets"], ["deploy"]):
+        value["operations"] = operations
+        raw = json.dumps(value).encode()
+        path.write_bytes(raw)
+        with pytest.raises(BootstrapError):
+            load_manifest(path, environment(value, raw))
+    value["operations"] = ["deploy-worker"]
+    value["packages"].append({
+        "service": "tools", "file": "packages/tools.zip", "sha256": "b" * 64,
+        "scm_host": "func-tools-gcjgvzpp44b4i.scm.azurewebsites.net",
+    })
+    raw = json.dumps(value).encode()
+    path.write_bytes(raw)
+    with pytest.raises(BootstrapError, match="worker-only"):
+        load_manifest(path, environment(value, raw))
 
 
 @pytest.mark.parametrize("mutation", [

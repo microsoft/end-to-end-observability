@@ -132,6 +132,12 @@ semantics.
 - Stop drains queued delivery; it does not delete history.
 - Resource charges continue after Stop until resources are removed separately.
 - No enabled anomaly-alert or SRE dispatch automation is included.
+- Midstream now appends four newly authored standalone fictional gas-compressor
+  signals to the unchanged ten liquid/pump readings (fourteen only for Midstream;
+  other surfaces remain ten). `compressor_degradation` and `pump_degradation`
+  are isolated, recoverable replay choices. No Upstream readings are reused and
+  no physical pump/compressor connection is asserted. See the
+  [exact authoring contract](docs/midstream-compressor.md).
 
 ## Historical note
 

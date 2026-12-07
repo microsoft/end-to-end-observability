@@ -48,7 +48,7 @@ class DemoUiTests(unittest.TestCase):
                 self.assertEqual(inspector["type"], "button")
                 self.assertNotIn("data-v2-action", inspector)
                 duration = next(attrs for _, attrs in elements if attrs.get("id") == "v2-anomaly-duration")
-                self.assertEqual(duration["value"], "5")
+                self.assertEqual(duration["value"], "15")
                 self.assertIn("last queued replay sample", html)
                 self.assertIn("Refreshing does not extend deadlines", html)
 

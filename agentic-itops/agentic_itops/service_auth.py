@@ -24,7 +24,8 @@ class ServiceAuthenticator:
                 raise ContractError("invalid service-principal allowlist contract")
             roles = caller["roles"]
             if (not isinstance(roles, list) or not roles or len(roles) != len(set(roles))
-                    or not set(roles).issubset({"Worker.Invoke", "Tools.Invoke", "Publisher.Invoke", "Results.Project"})):
+                    or not set(roles).issubset({"Worker.Invoke", "Tools.Invoke", "Publisher.Invoke",
+                                               "Results.Project", "Logs.Read"})):
                 raise ContractError("service roles must be explicit known application roles")
             key = (str(UUID(caller["oid"])), str(UUID(caller["client_id"])))
             if key in self.callers or any(UUID(item).int == 0 for item in key):

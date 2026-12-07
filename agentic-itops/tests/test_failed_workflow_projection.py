@@ -340,7 +340,11 @@ def test_wsgi_mount_authenticates_and_registers_only_a_truthful_diagnostic(faile
     def require_human():
         return {"error": "human authentication required"}, 401
 
-    monkeypatch.setattr(module, "create_review_app", lambda *args, **kwargs: human)
+    callbacks = {}
+    def human_factory(*args, **kwargs):
+        callbacks["stages"] = kwargs["stage_diagnostics"]
+        return human
+    monkeypatch.setattr(module, "create_review_app", human_factory)
     monkeypatch.setattr(module, "ServiceAuthenticator", lambda *args: Auth())
     monkeypatch.setattr(module, "managed_identity_sql_factory", lambda *args: object())
     monkeypatch.setattr(module, "SqlServerWorkflowStore", lambda _: f.store)
@@ -357,6 +361,11 @@ def test_wsgi_mount_authenticates_and_registers_only_a_truthful_diagnostic(faile
         ITOPS_WORKER_TOKEN_SCOPE="api://services/.default",
         ITOPS_PUBLISHER_TOKEN_SCOPE="api://services/.default", ITOPS_PROJECTION_CALLERS_JSON="[]")
     client = Client(module.create_review_service(environment))
+    report = callbacks["stages"](f.job_id, f.candidate["source"])
+    assert report["workflow_status"] == "failed"
+    assert report["journal_status"] == "unavailable"
+    assert report["stages"] == []
+    assert report["acceptance_allowed"] is False
     route = "/internal/results/project-failure"
     assert client.post(route, json=f.body).status_code == 401
     assert client.post(route, json={**f.body, "result": {}}, headers=HEADERS).status_code == 422

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Tickets{% endblock %}
+{% block body %}
+<header class="page"><span class="pico">🗂</span><div><h1>Tickets</h1><p>Created automatically from agent findings: reactive for each investigation, proactive for postmortem actions, knowledge gaps, repeat patterns and alert hygiene.</p></div></header>
+<div class="legend">
+  {% for key, label, items in columns %}<span><i class="d {{ {'new': 'grey', 'in_progress': 'blue', 'done': 'green'}[key] }}"></i>{{ items|length }} {{ label|lower }}</span>{% endfor %}
+  {% if dismissed %}<span><i class="d grey"></i>{{ dismissed }} dismissed</span>{% endif %}
+</div>
+<section class="kanban">
+  {% for key, label, items in columns %}
+  <div class="col col-{{ key }}">
+    <div class="colh"><i class="d {{ {'new': 'grey', 'in_progress': 'blue', 'done': 'green'}[key] }}"></i>{{ label|upper }} <span class="count">{{ items|length }}</span></div>
+    {% for t in items %}
+    <article class="card sev-edge-{{ t.severity }} {{ 'isdone' if key == 'done' }}">
+      <a class="ct" href="{{ url_for('ticket', ticket_id=t.id) }}">{{ t.title }}</a>
+      <div class="tags"><span class="pill kind">{{ t.kind }}</span><span class="pill sev-{{ t.severity }}">{{ t.severity }}</span>
+        {% if t.ot %}<span class="pill ot">OT</span>{% endif %}{% if t.domain == 'zava-learning' %}<span class="pill real">Zava</span>{% endif %}<span class="pill">{{ t.entity }}</span>
+        {% if t.owner %}<span class="pill">@{{ t.owner }}</span>{% endif %}</div>
+      <div class="cf"><small>{{ t.id }} · {{ t.created_at_utc[:10] }}</small>
+        {% if can_write %}<span class="moves">
+          {% for to, lab in (('new', '↺ To do'), ('in_progress', '▶ Start'), ('done', '✓ Done')) if to != key %}
+          <form method="post" action="{{ url_for('update', ticket_id=t.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ to }}"><input type="hidden" name="next" value="board"><button>{{ lab }}</button></form>
+          {% endfor %}</span>{% endif %}
+      </div>
+    </article>
+    {% else %}<p class="empty">Nothing here.</p>{% endfor %}
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

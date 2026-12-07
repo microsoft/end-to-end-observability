@@ -39,7 +39,8 @@ from .publisher import (
 
 class ReviewRepository(Protocol):
     def register_result(self, result: dict) -> dict: ...
-    def list_incidents(self, scopes: frozenset[tuple[str, str]]) -> list[dict]: ...
+    def list_incidents(self, scopes: frozenset[tuple[str, str]],
+                       domains: frozenset[tuple[str, str]] = frozenset()) -> list[dict]: ...
     def current_revision(self, incident_id: str) -> int: ...
     def get_revision(self, incident_id: str, revision: int) -> dict: ...
     def review(self, actor: str, incident_id: str, expected: str, key: str, body: dict) -> dict: ...
@@ -306,7 +307,11 @@ class _Repository:
                 eligible = eligible and tombstone is None
             for parent in result.get("knowledge_dependencies", []):
                 publication = self._publication(cursor, parent)
-                require(publication["source"] == result["source"], "knowledge dependency scope mismatch", 409)
+                # Knowledge is producer+domain scoped so lessons survive source-run rotation.
+                published = publication["source"]
+                require(all(published[key] == result["source"][key] for key in ("producer_key", "domain"))
+                        and set(published["surfaces"]).issubset(result["source"]["surfaces"]),
+                        "knowledge dependency scope mismatch", 409)
                 eligible = eligible and publication["eligible"]
                 cursor.execute(
                     f"INSERT INTO {self.table('dependencies')} (publication_id,incident_id,revision) VALUES (?,?,?)",
@@ -335,14 +340,25 @@ class _Repository:
         with self.transaction() as cursor:
             return self._incident(cursor, incident_id)["revision"]
 
-    def list_incidents(self, scopes):
+    def list_incidents(self, scopes, domains=frozenset()):
         with self.transaction() as cursor:
             rows = cursor.execute(
                 f"SELECT incident_id, current_revision, source_json FROM {self.table('incidents')} "
                 "ORDER BY incident_id"
             ).fetchall()
             return [self._revision(cursor, row[0], row[1]) for row in rows
-                    if (json.loads(row[2])["producer_key"], json.loads(row[2])["run_id"]) in scopes]
+                    if (json.loads(row[2])["producer_key"], json.loads(row[2])["run_id"]) in scopes
+                    or (json.loads(row[2])["producer_key"], json.loads(row[2])["domain"]) in domains]
+
+    def closed_reactive_incidents(self):
+        """Human-closed reactive investigations still at revision 1 (no postmortem yet)."""
+        with self.transaction() as cursor:
+            rows = cursor.execute(
+                f"SELECT incident_id FROM {self.table('incidents')} "
+                "WHERE review_state='closed' AND current_revision=1 "
+                "AND incident_id LIKE 'watch-investigation-%' ORDER BY incident_id"
+            ).fetchall()
+            return [row[0] for row in rows]
 
     def review(self, actor, incident_id, expected, key, body):
         fields(body, {"action", "reason"})

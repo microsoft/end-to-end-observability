@@ -4,7 +4,7 @@ import json
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from ..portfolio_schemas import output_schema
+from ..portfolio_schemas import CONTRACT_VERSIONS, output_schema
 
 
 PREFIX = "schema_validation_failure_v1 "
@@ -36,7 +36,8 @@ def schema_fields():
                 visit(child)
 
     for agent in _agents():
-        visit(output_schema(agent))
+        for version in CONTRACT_VERSIONS:
+            visit(output_schema(agent, contract_version=version))
     return frozenset(fields)
 
 

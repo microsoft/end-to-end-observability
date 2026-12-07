@@ -129,15 +129,30 @@ class RemoteWorkAdvancer(_PrivateAdvancer):
             timeout=60, follow_redirects=False)
         response.raise_for_status()
         value = request_document(response.content, maximum=16384)
-        require(set(value) == {"job_id", "status", "sql_job_readable", "candidate_evidence_sha256",
-                               "search", "projection", "IsSynthetic", "OperationalUse", "execution_allowed"}
-                and value["job_id"] == job_id and value["status"] == "verified"
+        legacy_fields = {"job_id", "status", "sql_job_readable", "candidate_evidence_sha256",
+                         "candidate_content", "runtime_configuration",
+                         "search", "projection", "IsSynthetic", "OperationalUse", "execution_allowed"}
+        build_fields = {"readiness_version", "running_build"}
+        has_build = set(value) == legacy_fields | build_fields
+        require((set(value) == legacy_fields or has_build)
+                and value["job_id"] == job_id
+                and value["status"] in (("verified", "build_unverified") if has_build else ("verified",))
                 and value["sql_job_readable"] is True
                 and isinstance(value["candidate_evidence_sha256"], str)
                 and re.fullmatch(r"[a-f0-9]{64}", value["candidate_evidence_sha256"])
                 and value["IsSynthetic"] is True and value["OperationalUse"] == "prohibited"
                 and value["execution_allowed"] is False,
                 "worker readiness response differs from the requested scope", 503)
+        from ..consumer.contracts import ContractError
+        from ..readiness import validate_candidate_fingerprint, validate_configuration_fingerprints
+        try:
+            validate_candidate_fingerprint(value["candidate_content"])
+            validate_configuration_fingerprints(value["runtime_configuration"])
+            if has_build:
+                from ..readiness import validate_build_readiness
+                validate_build_readiness(value)
+        except ContractError:
+            raise ReviewError("worker readiness fingerprints violate their versioned contract", 503) from None
         probe = value["search"]
         require(isinstance(probe, dict) and set(probe) == {
                     "status", "probe_kind", "request_id", "returned_hit_count",

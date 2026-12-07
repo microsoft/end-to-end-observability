@@ -35,7 +35,7 @@ def approval(value):
     if value is None:
         return None
     required = {"approval_id", "actor_oid", "expires_at_utc"}
-    optional = {"limits", "detector_authorization", "replacement_authorization", "usage_policy"}
+    optional = {"limits", "detector_authorization", "replacement_authorization", "usage_policy", "running_build"}
     if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
         raise ContractError("explicit operator batch approval identity, actor and expiry required")
     identifier(value["approval_id"], "approval ID")
@@ -47,6 +47,12 @@ def approval(value):
         if not isinstance(value["limits"], dict):
             raise ContractError("explicit operator batch limits must be an object")
         batch_limits(value["limits"])
+    if "running_build" in value:
+        from .release_identity import BuildProofError, validate_build_approval
+        try:
+            validate_build_approval(value["running_build"])
+        except BuildProofError as exc:
+            raise ContractError("explicit versioned worker running-build approval required") from exc
     mode = value.get("limits", {}).get("usage_mode", "enforced")
     if "usage_policy" in value:
         policy = value["usage_policy"]

@@ -10,6 +10,7 @@ from agentic_itops import service_projection, service_runtime as runtime
 from agentic_itops.consumer.contracts import ContractError, canonical, iso
 from agentic_itops.consumer.logs import CompleteBatch
 from agentic_itops.consumer.storage_contract import WorkRequest
+from agentic_itops.portfolio_schemas import CONTRACT_VERSION, LEGACY_CONTRACT_VERSION
 from agentic_itops.review.contracts import OVERLAY, ReviewError
 from tests.test_application_integration import configuration, integrated
 from tests.test_consumer_worker import setup as consumer_setup
@@ -129,8 +130,16 @@ def test_active_analysis_ingestion_and_detection_queue_but_never_execute_reasoni
     fixture.repository.close()
 
 
-def test_archived_exact_reads_and_projection_survive_active_run_switch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("contract_version", [LEGACY_CONTRACT_VERSION, CONTRACT_VERSION])
+def test_archived_exact_reads_and_projection_survive_active_run_switch(
+        tmp_path, monkeypatch, contract_version):
+    from tests import test_application_integration as integration
+    original_setup = integration.runtime_setup
+    monkeypatch.setattr(integration, "runtime_setup",
+                        lambda path: original_setup(path, contract_version=contract_version))
+    assert runtime.compile_portfolio(integration.ROOT).contract_version == CONTRACT_VERSION
     f, service, _, active = archived_fixture(tmp_path, monkeypatch)
+    assert f.runtime.contract_version == contract_version
     original = deepcopy(f.store.get_job(f.original_projection))
     original_parent = deepcopy(f.store.get_job(f.job_id))
     assert service.jobs.scope == active.scope

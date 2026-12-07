@@ -186,6 +186,8 @@ class SearchServiceSettings:
     embedding_model_version: str = MODEL_VERSION
     dimensions: int = DIMENSIONS
     timeout_seconds: int = 20
+    # Explicit (producer_key, domain) scopes: knowledge survives source-run rotation.
+    domain_sources: frozenset[tuple[str, str]] = field(default=frozenset(), kw_only=True)
 
     def __post_init__(self):
         canonical_uuid(self.client_id)
@@ -195,6 +197,13 @@ class SearchServiceSettings:
         for pair in self.allowed_sources:
             require(type(pair) is tuple and len(pair) == 2, "source scope pair required")
             _scope(*pair)
+        require(type(self.domain_sources) is frozenset and len(self.domain_sources) <= 20,
+                "explicit bounded domain scopes required")
+        for pair in self.domain_sources:
+            require(type(pair) is tuple and len(pair) == 2 and "*" not in pair,
+                    "explicit producer/domain scope pair required")
+            identifier(pair[0], "producer_key")
+            source({"producer_key": pair[0], "run_id": "domain-scope", "domain": pair[1], "surfaces": [pair[1]]})
         object.__setattr__(self, "search_endpoint", _commercial_endpoint(
             self.search_endpoint, "search.windows.net",
         ))
@@ -224,12 +233,25 @@ class SearchServiceSettings:
             fields(entry, {"producer_key", "run_id"})
             pairs.append(_scope(entry["producer_key"], entry["run_id"]))
         require(len(set(pairs)) == len(pairs), "duplicate Search scopes")
+        domains = []
+        raw_domains = environment.get("ITOPS_SEARCH_DOMAIN_SCOPES_JSON")
+        if raw_domains:
+            require(len(raw_domains.encode("utf-8")) <= 8_000, "Search domain scope configuration too large")
+            try:
+                entries = json.loads(raw_domains)
+            except (ValueError, TypeError) as exc:
+                raise ReviewError("Search domain scope configuration must be JSON", 503) from exc
+            require(type(entries) is list and 1 <= len(entries) <= 20, "bounded Search domain scopes required")
+            for entry in entries:
+                fields(entry, {"producer_key", "domain"})
+                domains.append((entry["producer_key"], entry["domain"]))
+            require(len(set(domains)) == len(domains), "duplicate Search domain scopes")
         dimension = _required(environment, "ITOPS_EMBEDDING_DIMENSIONS")
         require(dimension == str(DIMENSIONS), "embedding dimension pin mismatch")
         return cls(
             client_id=_required(environment, "AZURE_CLIENT_ID"),
             snapshot_id=_required(environment, "ITOPS_SEARCH_SNAPSHOT_ID"),
-            allowed_sources=frozenset(pairs),
+            allowed_sources=frozenset(pairs), domain_sources=frozenset(domains),
             search_endpoint=_required(environment, "ITOPS_SEARCH_ENDPOINT"),
             index_name=_required(environment, "ITOPS_SEARCH_INDEX"),
             openai_endpoint=_required(environment, "ITOPS_OPENAI_ENDPOINT"),
@@ -456,7 +478,9 @@ def _document_payload(document):
 def projection_for(settings, document):
     value = _document_payload(document)
     pair = _scope(value["source"]["producer_key"], value["source"]["run_id"])
-    require(pair in settings.allowed_sources, "publication outside configured source scopes", 403)
+    require(pair in settings.allowed_sources
+            or (pair[0], value["source"]["domain"]) in settings.domain_sources,
+            "publication outside configured source scopes", 403)
     return {
         "publication_id": document.publication_id, "analysis_revision": document.analysis_revision,
         "producer_key": pair[0], "run_id": pair[1], "snapshot_id": settings.snapshot_id,
@@ -586,17 +610,23 @@ class ApprovedKnowledgeRetriever:
         )
         self.client = _search_client(settings, self.credential, transport)
 
-    def _scope(self, producer_key, run_id, snapshot_id):
-        pair = _scope(producer_key, run_id)
-        require(pair in self.settings.allowed_sources, "retrieval outside configured source scopes", 403)
+    def _scope(self, producer_key, run_id, snapshot_id, domain=None):
+        if domain is not None:
+            require(run_id is None and (producer_key, domain) in self.settings.domain_sources,
+                    "retrieval outside configured domain scopes", 403)
+            pair = (producer_key, None)
+        else:
+            pair = _scope(producer_key, run_id)
+            require(pair in self.settings.allowed_sources, "retrieval outside configured source scopes", 403)
         require(snapshot_id == self.settings.snapshot_id, "retrieval snapshot differs from approved binding", 403)
         return pair
 
     def _page(self, query, vector, *, producer_key, run_id, snapshot_id, analysis_revision=None):
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        # Domain mode (run_id None) has no indexed domain field; callers post-filter the domain.
         clauses = [
             f"snapshot_id eq {_quote(snapshot_id)}", f"producer_key eq {_quote(producer_key)}",
-            f"run_id eq {_quote(run_id)}", f"schema_hash eq '{SCHEMA_HASH}'",
+            *([f"run_id eq {_quote(run_id)}"] if run_id is not None else []), f"schema_hash eq '{SCHEMA_HASH}'",
             "approved eq true", "revoked eq false", "IsSynthetic eq true",
             "OperationalUse eq 'prohibited'", "execution_allowed eq false", f"eligible_until gt {now}",
         ]
@@ -636,8 +666,8 @@ class ApprovedKnowledgeRetriever:
             "inference_performed": False, "embedding_performed": False,
         }
 
-    def retrieve(self, query, *, producer_key, run_id, snapshot_id, analysis_revision=None):
-        self._scope(producer_key, run_id, snapshot_id)
+    def retrieve(self, query, *, producer_key, run_id=None, snapshot_id, analysis_revision=None, domain=None):
+        self._scope(producer_key, run_id, snapshot_id, domain)
         _bounded_text(query, MAX_QUERY_BYTES, "Search query")
         require(analysis_revision is None or type(analysis_revision) is int and analysis_revision > 0,
                 "positive exact analysis revision required")
@@ -664,13 +694,16 @@ class ApprovedKnowledgeRetriever:
                 self.settings, candidate, EmbeddingResult((), hit["embedding_request_id"], 0),
             )
             _same_record(hit, expected)
-            require(value["source"]["producer_key"] == producer_key and value["source"]["run_id"] == run_id
+            require(value["source"]["producer_key"] == producer_key
+                    and (domain is not None or value["source"]["run_id"] == run_id)
                     and (analysis_revision is None or candidate.analysis_revision == analysis_revision),
                     "Search returned a document outside the exact source/revision filter", 502)
+            if domain is not None and value["source"]["domain"] != domain:
+                continue
             try:
                 authoritative = self.repository.publication_for_retrieval(
                     candidate.publication_id, candidate.document_id, candidate.content_hash,
-                    snapshot_id=snapshot_id, producer_key=producer_key, run_id=run_id,
+                    snapshot_id=snapshot_id, producer_key=producer_key, run_id=value["source"]["run_id"],
                     analysis_revision=candidate.analysis_revision, projection_hash=hit["projection_hash"],
                 )
             except ReviewError as exc:
@@ -695,17 +728,22 @@ class ApprovedKnowledgeRetriever:
         fields(request, {"query", "producer_key", "run_id", "snapshot_id"}, {"analysis_revision"})
         return self.retrieve(**request)
 
-    def guard_documents(self, documents, *, producer_key, run_id, snapshot_id):
-        self._scope(producer_key, run_id, snapshot_id)
+    def guard_documents(self, documents, *, producer_key, run_id=None, snapshot_id, domain=None):
+        self._scope(producer_key, run_id, snapshot_id, domain)
         require(type(documents) is list and len(documents) <= 3, "bounded knowledge documents required")
         seen = set()
         for document in documents:
             fields(document, set(_DOCUMENT_PROPERTIES))
             require(document["doc_id"] not in seen, "duplicate runtime knowledge document")
             seen.add(document["doc_id"])
+            if domain is not None:
+                require(document["source"]["producer_key"] == producer_key
+                        and document["source"]["domain"] == domain,
+                        "runtime knowledge is outside the configured domain scope", 409)
             value = self.repository.publication_for_retrieval(
                 document["publication_id"], document["doc_id"], document["content_hash"],
-                snapshot_id=snapshot_id, producer_key=producer_key, run_id=run_id,
+                snapshot_id=snapshot_id, producer_key=producer_key,
+                run_id=run_id if domain is None else document["source"]["run_id"],
                 analysis_revision=document["analysis_revision"], projection_hash=document["projection_hash"],
             )
             require(document == _artifact_document(

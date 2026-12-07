@@ -20,6 +20,8 @@ param principalName string
 @description('Luna quota allocation in thousands of tokens/minute. Validate regional quota first; monetary and request ledgers remain independent.')
 @minValue(1)
 param lunaCapacity int = 300
+@description('Exact reviewed outbound tool hostnames. Keep the log bridge review hostname here when reapplying foundation.')
+param foundryAllowedFqdns array = []
 
 var tags = {
   'azd-env-name': environmentName
@@ -44,6 +46,7 @@ module foundation './modules/foundation.bicep' = {
     principalId: principalId
     principalName: principalName
     lunaCapacity: lunaCapacity
+    foundryAllowedFqdns: foundryAllowedFqdns
   }
 }
 

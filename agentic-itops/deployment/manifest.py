@@ -15,7 +15,8 @@ from .bootstrap import canonical
 def create(outputs: dict, environment_name: str, scopes: dict, search_index: dict,
            package_directory: Path, expires_at: str, operations: list[str], *,
            probe_contract: dict | None = None, service_application_client_id: str | None = None,
-           previous_review_scopes_sha256: str | None = None) -> dict:
+           previous_review_scopes_sha256: str | None = None,
+           provider_verification: dict | None = None) -> dict:
     if not re.fullmatch(r"[a-z][a-z0-9-]{2,19}", environment_name):
         raise ValueError("owned foundation environment name is required")
     if datetime.fromisoformat(expires_at.replace("Z", "+00:00")).tzinfo is None:
@@ -38,8 +39,9 @@ def create(outputs: dict, environment_name: str, scopes: dict, search_index: dic
     if value("ITOPS_SERVICE_HOSTNAMES") != expected_hosts:
         raise ValueError("actual Azure hostnames differ from the reviewed network contract; reconcile before bootstrap")
     packages = []
-    if "deploy" in operations or "deploy-preflight" in operations:
-        services = ("worker-preflight",) if "deploy-preflight" in operations else ("worker", "tools", "publisher")
+    if set(operations) & {"deploy", "deploy-preflight", "deploy-worker"}:
+        services = (("worker-preflight",) if "deploy-preflight" in operations else
+                    ("worker",) if "deploy-worker" in operations else ("worker", "tools", "publisher"))
         for service in services:
             path = package_directory / f"{service}.zip"
             target = service.removesuffix("-preflight")
@@ -80,6 +82,13 @@ def create(outputs: dict, environment_name: str, scopes: dict, search_index: dic
             "contract_sha256": contract["sha256"], "worker_client_id": identities["worker"]["clientId"],
             "token_scope": f"api://{application_id}/.default",
         }
+    if "verify-deployments" in operations:
+        from .provider_verification import validate_contract
+        if operations != ["verify-deployments"]:
+            raise ValueError("provider verification must be isolated from mutations")
+        result["provider_verification"] = validate_contract(provider_verification, token)
+    elif provider_verification is not None:
+        raise ValueError("provider verification contract requires its isolated operation")
     return result
 
 
@@ -92,19 +101,22 @@ def main():
     parser.add_argument("--search-index", type=Path, required=True)
     parser.add_argument("--package-directory", type=Path, required=True)
     parser.add_argument("--expires-at", required=True)
-    parser.add_argument("--operations", nargs="+", choices=["migrate", "grants", "secrets", "review-scopes", "search", "deploy", "deploy-preflight", "probe-source"],
+    parser.add_argument("--operations", nargs="+", choices=["migrate", "grants", "secrets", "review-scopes", "search", "deploy", "deploy-worker", "deploy-preflight", "probe-source", "verify-deployments"],
                         default=["migrate", "grants", "secrets", "search", "deploy"])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--probe-contract", type=Path)
     parser.add_argument("--service-application-client-id")
     parser.add_argument("--previous-review-scopes-sha256")
+    parser.add_argument("--provider-verification", type=Path)
     args = parser.parse_args()
     manifest = create(json.loads(args.service_outputs.read_bytes()), args.environment_name,
                       json.loads(args.review_scopes.read_bytes()), json.loads(args.search_index.read_bytes()),
                       args.package_directory, args.expires_at, args.operations,
                       probe_contract=json.loads(args.probe_contract.read_bytes()) if args.probe_contract else None,
                       service_application_client_id=args.service_application_client_id,
-                      previous_review_scopes_sha256=args.previous_review_scopes_sha256)
+                      previous_review_scopes_sha256=args.previous_review_scopes_sha256,
+                      provider_verification=json.loads(args.provider_verification.read_bytes())
+                      if args.provider_verification else None)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     raw = canonical(manifest)
     args.output.write_bytes(raw)

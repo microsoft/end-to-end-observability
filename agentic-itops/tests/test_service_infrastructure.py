@@ -129,16 +129,96 @@ def test_review_easyauth_supplies_the_signed_id_token():
     assert "loginParameters: ['scope=openid profile email']" in review
 
 
-def test_review_frontend_explicitly_allows_only_review_and_worker_clients():
+def test_review_frontend_allows_only_review_worker_and_opted_in_foundry_client():
     review = source("modules/services.bicep").split("module review ", 1)[1].split("module bootstrap ", 1)[0]
     assert re.search(
-        r"allowedApplications:\s*\[\s*reviewApplicationClientId\s+identities\[1\]\.outputs\.clientId\s*\]",
+        r"allowedApplications:\s*concat\(\[\s*reviewApplicationClientId\s+identities\[1\]\.outputs\.clientId\s*\],"
+        r"\s*logBridgeEnabled \|\| watchAnalysisToolsEnabled \? \[logBridgeFoundryClientId\] : \[\]\)",
         review)
     assert review.count("allowedApplications:") == 1
     assert "allowedAudiences: [\n              reviewApplicationClientId\n              serviceApplicationClientId" in review
     assert "roles: ['Results.Project']" in review
     assert "requireAuthentication: true" in review
     assert "excludedPaths" not in review and "AllowAnonymous" not in review
+    assert "roles: ['Logs.Read']" in review
+    assert "oid: ai.identity.principalId" in review
+    assert "param logBridgeEnabled bool = false" in source("services.bicep")
+
+
+def test_watch_analysis_is_independently_disabled_by_default():
+    outer, inner = source("services.bicep"), source("modules/services.bicep")
+    for parameter in ("watchAnalysisEnabled", "watchAnalysisUiEnabled", "watchAnalysisToolsEnabled"):
+        assert f"param {parameter} bool = false" in outer
+        assert f"param {parameter} bool = false" in inner
+        assert f"{parameter}: {parameter}" in outer
+    assert "ITOPS_WATCH_ANALYSIS_ENABLED: string(service == 'worker' && watchAnalysisEnabled)" in inner
+    assert "'AzureWebJobs.watch_analyze.Disabled': string(service != 'worker' || !(watchAnalysisEnabled || watchCompressorAnalysisEnabled))" in inner
+    assert "'AzureWebJobs.watch_observe.Disabled': string(service != 'worker' || !watchEnabled)" in inner
+
+
+def test_watch_agent_has_separate_default_off_gates_and_build_admission():
+    outer, inner = source("services.bicep"), source("modules/services.bicep")
+    for parameter in ("watchAgentEnabled", "watchAgentUiEnabled"):
+        assert f"param {parameter} bool = false" in outer
+        assert f"param {parameter} bool = false" in inner
+        assert f"{parameter}: {parameter}" in outer
+    assert "ITOPS_WATCH_AGENT_ENABLED: string(service == 'worker' && watchAgentEnabled)" in inner
+    assert "'AzureWebJobs.watch_assess.Disabled': string(service != 'worker' || !(watchAgentEnabled || watchCompressorAgentEnabled))" in inner
+    assert "ITOPS_WATCH_AGENT_BUILD_SHA256: service == 'worker' ? watchAgentBuildSha256 : ''" in inner
+    assert "param watchAgentBuildSha256 string = ''" in outer
+    assert "ITOPS_WATCH_AGENT_UI_ENABLED: string(watchAgentUiEnabled)" in inner
+
+
+def test_recipe_evaluation_has_default_off_gates_and_exact_plan_build_pins():
+    outer, inner = source("services.bicep"), source("modules/services.bicep")
+    for parameter in ("watchRecipeEnabled", "watchRecipeUiEnabled"):
+        assert f"param {parameter} bool = false" in outer
+        assert f"param {parameter} bool = false" in inner
+        assert f"{parameter}: {parameter}" in outer
+    for parameter in ("watchRecipePlanSha256", "watchRecipeBuildSha256"):
+        assert f"param {parameter} string = ''" in outer
+        assert f"param {parameter} string = ''" in inner
+        assert f"{parameter}: {parameter}" in outer
+    assert "ITOPS_WATCH_RECIPE_ENABLED: string(service == 'worker' && watchRecipeEnabled)" in inner
+    assert "'AzureWebJobs.watch_recipe_evaluate.Disabled': string(service != 'worker' || !watchRecipeEnabled)" in inner
+    assert "ITOPS_WATCH_RECIPE_UI_ENABLED: string(watchRecipeUiEnabled)" in inner
+    assert "ITOPS_WATCH_RECIPE_PLAN_SHA256: service == 'worker' ? watchRecipePlanSha256 : ''" in inner
+    assert "ITOPS_WATCH_RECIPE_BUILD_SHA256: service == 'worker' ? watchRecipeBuildSha256 : ''" in inner
+
+
+def test_compressor_reuses_timers_with_independent_default_off_gates():
+    outer, inner = source("services.bicep"), source("modules/services.bicep")
+    for parameter, declaration in (
+        ("watchCompressorAnalysisEnabled", "bool = false"),
+        ("watchCompressorAgentEnabled", "bool = false"),
+        ("watchCompressorAnalysisConfiguration", "object = {}"),
+        ("watchCompressorAgentConfiguration", "object = {}"),
+        ("watchCompressorAgentBuildSha256", "string = ''"),
+        ("watchCompressorAgentExpiresAt", "string = ''"),
+    ):
+        assert f"param {parameter} {declaration}" in outer
+        assert f"param {parameter} {declaration}" in inner
+        assert f"{parameter}: {parameter}" in outer
+    for stage in ("ANALYSIS", "AGENT"):
+        name = "Analysis" if stage == "ANALYSIS" else "Agent"
+        assert f"ITOPS_WATCH_COMPRESSOR_{stage}_ENABLED: string(service == 'worker' && watchCompressor{name}Enabled)" in inner
+        assert f"ITOPS_WATCH_COMPRESSOR_{stage}_CONFIG_JSON: string(service == 'worker' ? watchCompressor{name}Configuration : {{}})" in inner
+    assert "ITOPS_WATCH_COMPRESSOR_AGENT_BUILD_SHA256: service == 'worker' ? watchCompressorAgentBuildSha256 : ''" in inner
+    assert "ITOPS_WATCH_COMPRESSOR_AGENT_EXPIRES_AT: service == 'worker' ? watchCompressorAgentExpiresAt : ''" in inner
+    assert "AzureWebJobs.watch_compressor" not in inner
+    assert "ITOPS_WATCH_COMPRESSOR_RECIPE" not in inner
+    review = inner.split("module review ", 1)[1].split("module bootstrap ", 1)[0]
+    for setting, parameter in (
+        ("ITOPS_WATCH_CONFIG_JSON", "watchConfiguration"),
+        ("ITOPS_WATCH_ANALYSIS_CONFIG_JSON", "watchAnalysisConfiguration"),
+        ("ITOPS_WATCH_AGENT_CONFIG_JSON", "watchAgentConfiguration"),
+        ("ITOPS_WATCH_COMPRESSOR_ANALYSIS_CONFIG_JSON", "watchCompressorAnalysisConfiguration"),
+        ("ITOPS_WATCH_COMPRESSOR_AGENT_CONFIG_JSON", "watchCompressorAgentConfiguration"),
+    ):
+        assert f"{setting}: string({parameter})" in review
+    assert "ITOPS_RUNTIME_CONFIG_PATH: '.runtime/runtime.json'" in review
+    assert "ITOPS_WATCH_COMPRESSOR_AGENT_ENABLED" not in review
+    assert "ITOPS_WATCH_COMPRESSOR_AGENT_EXPIRES_AT" not in review
 
 
 def test_release_enables_deployment_with_only_bootstrap_application_callers():

@@ -87,6 +87,35 @@ def bind_offline_transport(f):
     f.transport.respond = respond
 
 
+def test_operator_identity_remains_explicit_through_every_model_continuation(tmp_path):
+    f = prepare(operator_fixture(tmp_path))
+    original_candidate = canonical(f.operator_candidate)
+    bind_offline_transport(f)
+    respond = f.transport.respond
+    identities = []
+
+    def checked_respond(agent, history, *args):
+        contexts = [json.loads(item["content"]) for item in history if item.get("role") == "user"]
+        state = next((item["trusted_runtime_state"] for item in reversed(contexts)
+                      if "trusted_runtime_state" in item), contexts[0]["context"])
+        identity = state["trusted_incident_identity"]
+        assert identity["incident_fingerprint"] == f.operator_candidate["incident_fingerprint"]
+        assert identity["incident_fingerprint"].startswith("investigation-")
+        assert identity["incident_fingerprint"] not in {
+            f.request_id, f.reasoning_id, f.operator_candidate["trigger"]["approval_id"],
+            f.operator_candidate["source"]["run_id"], f.operator_candidate["target"]["id"],
+        }
+        identities.append(identity)
+        return respond(agent, history, *args)
+
+    f.transport.respond = checked_respond
+    assert f.worker.process_once("reasoning", job_id=f.reasoning_id)
+    assert len(identities) == len(f.transport.calls) and len(identities) >= 11
+    assert all(identity == identities[0] for identity in identities)
+    assert canonical(f.operator_candidate) == original_candidate
+    assert f.store.get_job(f.reasoning_id)["status"] == "completed"
+
+
 def close(f, incident):
     current = f.repository.get_revision(incident, f.repository.current_revision(incident))
     accepted = f.repository.review(OID, incident, current["etag"], "accept-" + str(current["result"]["analysis_revision"]),

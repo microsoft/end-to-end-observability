@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+from types import MappingProxyType
 from typing import Protocol
 from uuid import uuid4
 
@@ -31,6 +32,29 @@ def project_endpoint(value: str) -> str:
     ):
         raise RegistrationError("explicit commercial Foundry project endpoint required")
     return value
+
+
+# The one place a portfolio model deployment is approved, with the minimum ledger rates
+# (input, output nanodollars per token) a runtime budget must carry before agents on that
+# deployment may be paid for. Higher rates are accepted.
+PORTFOLIO_MODEL_DEPLOYMENTS = MappingProxyType({
+    "gpt-5-6-luna": (550, 1980),
+    "gpt-6-1-sol": (5500, 16500),
+    "gpt-6-2-sol": (5500, 16500),
+})
+
+
+def portfolio_model_decision(model_deployment, budget) -> str:
+    """Return "approved", "deployment_not_approved" or "rates_below_floor" for paid agents."""
+    floor = PORTFOLIO_MODEL_DEPLOYMENTS.get(model_deployment) if isinstance(model_deployment, str) else None
+    if floor is None:
+        return "deployment_not_approved"
+    # A rate counts only as an exact int (never a bool, float, None or a missing field).
+    rates = (getattr(budget, "input_nanodollars_per_token", None),
+             getattr(budget, "output_nanodollars_per_token", None))
+    if any(type(rate) is not int or rate < minimum for rate, minimum in zip(rates, floor)):
+        return "rates_below_floor"
+    return "approved"
 
 
 @dataclass(frozen=True)

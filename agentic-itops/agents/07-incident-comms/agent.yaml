@@ -1,4 +1,5 @@
 name: incident-comms
+output_contract_version: us93-portfolio-v2
 display_name: Incident Communications
 model: gpt-4o
 temperature: 0.4

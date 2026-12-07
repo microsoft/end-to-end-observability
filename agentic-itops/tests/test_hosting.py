@@ -40,6 +40,22 @@ def test_production_factory_has_no_anonymous_or_database_fallback(monkeypatch):
     assert calls[0][2] == configuration()["AZURE_CLIENT_ID"]
 
 
+def test_production_factory_passes_scoped_stage_diagnostics_without_eager_reads(monkeypatch):
+    monkeypatch.setattr(hosting, "verify_sql_native_runtime", lambda: {"provider": "test"})
+    def forbidden():
+        raise AssertionError("startup must not query SQL or stage evidence")
+    monkeypatch.setattr(hosting, "managed_identity_sql_factory", lambda *args: forbidden)
+    captured = {}
+    def app_factory(config, **kwargs):
+        captured.update(kwargs)
+        return object()
+    monkeypatch.setattr(hosting, "create_app", app_factory)
+    def stages(workflow_id, source):
+        raise AssertionError("diagnostics must run only after route authorization")
+    hosting.create_review_app(configuration(), stage_diagnostics=stages)
+    assert captured["stage_diagnostics"] is stages
+
+
 @pytest.mark.parametrize("name,value", [
     ("ITOPS_SQL_SERVER", ""), ("ITOPS_REVIEW_SECRET_KEY", "@Microsoft.KeyVault(SecretUri=https://unresolved)"),
     ("AZURE_CLIENT_ID", "${AZURE_CLIENT_ID}"), ("ITOPS_ALLOW_EASYAUTH", "yes"),

@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .contracts import SURFACES, Observation, Scenario
+from .contracts import REPLAY_IDENTITY_CAPS as IDENTITY_CAPS
 
 
 FIXTURE_ROOT = Path(__file__).parent / "replay_data"
@@ -92,7 +93,7 @@ def _manifest() -> dict:
     for surface in SURFACES:
         spec = document["surfaces"][surface]
         count = len(spec["identities"])
-        if not 1 <= count <= 10 or len(set(spec["identities"])) != count:
+        if not 1 <= count <= IDENTITY_CAPS[surface] or len(set(spec["identities"])) != count:
             raise ValueError("Replay identities are not bounded and unique")
         if type(spec["phase_count"]) is not int or not 1 <= spec["phase_count"] <= 12:
             raise ValueError("Replay cycle is not bounded")

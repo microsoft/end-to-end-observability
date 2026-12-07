@@ -88,11 +88,12 @@ def deployment_bindings(root, *, tools_origin: str, tools_audience: str,
     """Construct real contracts; Search snapshot eligibility is supplied, not invented."""
     from .portfolio import _url, _literal
     from .portfolio_dispatch import trusted_search_binding
+    from .registration import PORTFOLIO_MODEL_DEPLOYMENTS
 
     _url(tools_origin, "tools origin")
     _literal(tools_audience, "tools audience")
-    if model_deployment != "gpt-5-6-luna":
-        raise ContractError("the approved all-nine deployment is explicitly gpt-5-6-luna")
+    if not isinstance(model_deployment, str) or model_deployment not in PORTFOLIO_MODEL_DEPLOYMENTS:
+        raise ContractError("the all-nine deployment must be an approved portfolio model deployment")
     trusted_search_binding(search_binding)
     source = compile_portfolio(root)
     return {

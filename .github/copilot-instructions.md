@@ -1,4 +1,4 @@
-# Copilot instructions
+# Coepilot instructions
 
 This repo (`microsoft/end-to-end-observability`) is a **monorepo of independent
 Azure observability subprojects** that share the SRE-Agent + Azure Monitor theme

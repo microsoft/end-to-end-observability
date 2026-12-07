@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -8,7 +10,9 @@ import pytest
 pytest.importorskip("jsonschema", reason="install requirements-consumer.txt")
 pytest.importorskip("httpx", reason="install requirements-consumer.txt")
 
-from agentic_itops.consumer.budget import BudgetExceeded, BudgetLedger, BudgetLimits, MonthlyLimitAmendment
+from agentic_itops.consumer.budget import (
+    BudgetExceeded, BudgetLedger, BudgetLimits, MonthlyAmendmentBaseline, MonthlyLimitAmendment,
+)
 from agentic_itops.consumer.contracts import ContractError
 from agentic_itops.consumer.storage_contract import IntegrityConflict
 from agentic_itops.foundry_contracts import AgentVersionReference
@@ -230,6 +234,127 @@ def test_month_amendment_and_new_workflow_commit_atomically(tmp_path):
         assert list(connection.iterdump()) == before
 
 
+def approved_baseline(store):
+    return MonthlyAmendmentBaseline.parse({
+        "scope": store.inspect_scope(),
+        "workflows": {"workflow": store.inspect_workflow("workflow", include_dispatches=True)},
+    })
+
+
+def test_complete_amendment_baseline_requires_typed_amendment_only_authority(tmp_path):
+    store, factory, clock, limits, amendment = amendment_fixture(tmp_path)
+    baseline = approved_baseline(store)
+    with pytest.raises(ContractError, match="requires an amendment"):
+        BudgetLedger(factory, limits, "test-project", dialect="sqlite-local-test",
+                     amendment_baseline=baseline)
+    with pytest.raises(ContractError, match="requires an amendment"):
+        BudgetLedger(factory, limits, "test-project", dialect="sqlite-local-test",
+                     monthly_limit_amendment=amendment, amendment_baseline={})
+    with pytest.raises(ContractError, match="new workflow"):
+        BudgetLedger(factory, limits, "test-project", dialect="sqlite-local-test",
+                     monthly_limit_amendment=replace(amendment, workflow_id="workflow"),
+                     amendment_baseline=baseline)
+    document = {"scope": store.inspect_scope(),
+                "workflows": {"workflow": store.inspect_workflow("workflow", include_dispatches=True)}}
+    frozen = MonthlyAmendmentBaseline.parse(document)
+    document["workflows"]["workflow"]["policy_hash"] = "d" * 64
+    assert frozen == baseline
+
+
+@pytest.mark.parametrize("drift", ["inventory", "history"])
+def test_complete_amendment_baseline_fences_unchanged_month_history(tmp_path, drift):
+    store, factory, clock, limits, amendment = amendment_fixture(tmp_path)
+    baseline = approved_baseline(store)
+    future = BudgetLedger(factory, limits, "test-project", dialect="sqlite-local-test",
+                          clock=lambda: clock[0], monthly_limit_amendment=amendment,
+                          amendment_baseline=baseline)
+    if drift == "inventory":
+        store.open_workflow("zero-cost")
+    else:
+        with factory() as connection:
+            connection.execute("UPDATE itops_runtime_workflow SET stop_reason='changed'")
+    with factory() as connection:
+        before = list(connection.iterdump())
+    with pytest.raises(IntegrityConflict, match="complete workflow"):
+        future.open_workflow("future")
+    with factory() as connection:
+        assert list(connection.iterdump()) == before
+        assert connection.execute("SELECT limit_nanos FROM itops_runtime_month").fetchone()[0] == 4800
+
+
+def test_complete_amendment_sqlserver_locks_scope_before_month_and_all_history(tmp_path):
+    store, factory, clock, limits, amendment = amendment_fixture(tmp_path)
+    baseline = approved_baseline(store)
+    statements = []
+    class Cursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+        def execute(self, sql, parameters=()):
+            statements.append(sql)
+            if sql.startswith("SET XACT_ABORT"):
+                sql = "BEGIN IMMEDIATE"
+            elif "SYSUTCDATETIME" in sql:
+                sql, parameters = "SELECT ?", (clock[0].isoformat(),)
+            self.cursor.execute(
+                sql.replace(" WITH (UPDLOCK,HOLDLOCK)", "").replace(" WITH (HOLDLOCK)", ""), parameters)
+            return self
+        def fetchone(self):
+            return self.cursor.fetchone()
+        def fetchall(self):
+            return self.cursor.fetchall()
+    class Connection:
+        def __init__(self):
+            self.connection = factory()
+        def cursor(self):
+            return Cursor(self.connection.cursor())
+        def commit(self):
+            self.connection.commit()
+        def rollback(self):
+            self.connection.rollback()
+        def close(self):
+            self.connection.close()
+    future = BudgetLedger(Connection, limits, "test-project", monthly_limit_amendment=amendment,
+                          amendment_baseline=baseline)
+    future.open_workflow("future")
+    inventory = next(i for i, sql in enumerate(statements) if sql.startswith("SELECT workflow_id FROM"))
+    month = next(i for i, sql in enumerate(statements) if "FROM itops_runtime_month" in sql)
+    update = next(i for i, sql in enumerate(statements) if sql.startswith("UPDATE itops_runtime_month"))
+    assert "WITH (UPDLOCK,HOLDLOCK) WHERE scope_key=? ORDER BY workflow_id" in statements[inventory]
+    assert inventory < month < update
+    assert statements[0] == "SET XACT_ABORT ON; SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+    grants = json.loads((Path(__file__).resolve().parents[1] / "deployment" / "sql-grants.json").read_bytes())["worker"]
+    assert grants["dbo.itops_runtime_tool"] == ["SELECT", "INSERT"]
+    tool_reads = [sql for sql in statements[inventory:update] if "FROM itops_runtime_tool" in sql]
+    assert tool_reads
+    assert all("WITH (HOLDLOCK)" in sql and "UPDLOCK" not in sql for sql in tool_reads)
+    for sql in statements[inventory:update]:
+        if "FROM itops_runtime_" in sql and "FROM itops_runtime_tool" not in sql:
+            assert "WITH (UPDLOCK,HOLDLOCK)" in sql
+            table = sql.split("FROM ", 1)[1].split()[0]
+            assert {"SELECT", "UPDATE"} <= set(grants["dbo." + table])
+    assert store.inspect_month()["stored_limit_nanodollars"] == 9600
+    before = store.inspect_workflow("workflow", include_dispatches=True)
+    assert before["policy_hash"] == LIMITS.sha256 and before["call_states"] == {"unknown": 2}
+
+
+def test_complete_amendment_rechecks_sql_time_after_history_locks(tmp_path, monkeypatch):
+    store, factory, clock, limits, amendment = amendment_fixture(tmp_path)
+    future = BudgetLedger(factory, limits, "test-project", dialect="sqlite-local-test",
+                          clock=lambda: clock[0], monthly_limit_amendment=amendment,
+                          amendment_baseline=approved_baseline(store))
+    original = future._verify_amendment_baseline
+    def waited(cursor, inventory):
+        original(cursor, inventory)
+        clock[0] += timedelta(hours=1)
+    monkeypatch.setattr(future, "_verify_amendment_baseline", waited)
+    with factory() as connection:
+        before = list(connection.iterdump())
+    with pytest.raises(IntegrityConflict, match="expired.*locks"):
+        future.open_workflow("future")
+    with factory() as connection:
+        assert list(connection.iterdump()) == before
+
+
 def test_month_inspection_does_not_create_a_period_or_apply_amendment(tmp_path):
     store, factory, _ = ledger(tmp_path)
     with factory() as connection:
@@ -381,3 +506,16 @@ def test_invalid_usage_retains_the_full_reservation(tmp_path):
             store.settle("call-1", *values)
     with factory() as connection:
         assert connection.execute("SELECT accounted_nanos FROM itops_runtime_month").fetchone()[0] == 2400
+
+def test_ensure_month_limit_creates_or_raises_but_never_lowers(tmp_path):
+    store, factory, clock = ledger(tmp_path)
+    store.reserve("workflow", "call-1", AGENT, REQUEST)
+    raised = BudgetLedger(factory, replace(LIMITS, monthly_nanodollars=9600, policy_version="raised"),
+                          "test-project", dialect="sqlite-local-test", clock=lambda: clock[0])
+    month = raised.ensure_month_limit()
+    assert month["stored_limit_nanodollars"] == 9600 and month["accounted_nanodollars"] == 2400
+    assert store.ensure_month_limit()["stored_limit_nanodollars"] == 9600
+    clock[0] += timedelta(days=30)
+    fresh = raised.ensure_month_limit()
+    assert fresh["month_key"] == "2026-10" and fresh["stored_limit_nanodollars"] == 9600
+    assert fresh["accounted_nanodollars"] == 0

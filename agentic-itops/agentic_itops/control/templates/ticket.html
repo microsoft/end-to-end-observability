@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ t.id }}{% endblock %}
+{% block body %}
+<p><a class="ghost" href="{{ url_for('board') }}">← Back to board</a></p>
+<header class="page"><span class="pico">🎫</span><div><h1>{{ t.title }}</h1>
+  <p><span class="pill kind">{{ t.kind }}</span> <span class="pill sev-{{ t.severity }}">{{ t.severity }}</span> <span class="pill st-{{ t.status }}">{{ t.status }}</span>
+  {% if t.ot %}<span class="pill ot">OT asset — escalation only</span>{% endif %}{% if t.domain == 'zava-learning' %}<span class="pill real">Zava Learning · real non-prod · read-only</span>{% endif %} · {{ t.entity }} · {{ t.id }} · created {{ t.created_at_utc[:16]|replace('T', ' ') }} UTC</p></div></header>
+<section class="grid-2-1">
+  <div>
+    <div class="panel"><div class="ph"><h2>What the agents recommend</h2></div>
+      {% for agent, text in t.recommendations %}<div class="rec"><span class="pill kind">{{ agent }}</span><p>{{ text }}</p></div>{% endfor %}</div>
+    <div class="panel"><div class="ph"><h2>Suggested steps</h2><span class="meta">suggested — never executed</span></div>
+      <ol class="steps">{% for c in t.commands %}<li><code>{{ c }}</code></li>{% endfor %}</ol></div>
+  </div>
+  <div>
+    <div class="panel"><div class="ph"><h2>Linked investigations</h2></div>
+      {% for i in t.incident_ids %}<p><a href="{{ url_for('conversations', incident_id=i) }}">Read conversation · {{ i[20:28] }}…</a></p>{% endfor %}</div>
+    <div class="panel"><div class="ph"><h2>Workflow</h2></div>
+      {% if can_write %}
+      <form method="post" class="wf"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Status<select name="status">{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == t.status }}>{{ s }}</option>{% endfor %}</select></label>
+        <label>Owner<input name="owner" value="{{ t.owner or '' }}" maxlength="120"></label>
+        <label>Note<textarea name="note" rows="3" maxlength="2000" placeholder="Add a note"></textarea></label>
+        <button class="btn">Save</button></form>
+      {% else %}<p class="note">Viewer role: read-only.</p>{% endif %}
+      {% for n in notes %}<div class="notei"><small>{{ n.at_utc }} · {{ n.by[:8] }}</small><p>{{ n.text }}</p></div>{% endfor %}
+    </div>
+  </div>
+</section>
+{% endblock %}

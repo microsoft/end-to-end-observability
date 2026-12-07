@@ -18,6 +18,8 @@ def candidate():
         "Typed": True if index % 2 else 1,
     } for index in range(117)]
     return {
+        "incident_id": "fixture-case",
+        "incident_fingerprint": "fixture-fingerprint",
         "observations": rows,
         "evidence_refs": [{"event_id": row["EventId"], "source_sha256": digest(row)} for row in rows],
         "source": {"domain": "power-grid"},

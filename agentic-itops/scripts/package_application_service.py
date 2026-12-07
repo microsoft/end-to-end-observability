@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 
 from agentic_itops.consumer.contracts import canonical, strict_json
 from agentic_itops.portfolio import compile_portfolio
-from agentic_itops.registration import RegistrationPlan, bind_registered_runtime_agents
+from agentic_itops.registration import RegistrationPlan, bind_registered_runtime_agents, portfolio_model_decision
 from agentic_itops.service_runtime import RuntimeConfiguration
 
 
@@ -46,7 +46,7 @@ def package(host, artifacts, output, *, phase="runtime"):
         validate_probe_contract(strict_json(artifacts["access-probe-contract.json"].read_bytes()))
     else:
         config = strict_json(artifacts["runtime.json"].read_bytes())
-        RuntimeConfiguration.parse(config)
+        budget = RuntimeConfiguration.parse(config).budget
         bindings = strict_json(artifacts["bindings.json"].read_bytes())
         portfolio = compile_portfolio(ROOT, bindings, mode="trusted_dispatch")
         if not portfolio.bindings_complete:
@@ -55,8 +55,10 @@ def package(host, artifacts, output, *, phase="runtime"):
         plan = RegistrationPlan(canonical(strict_json(artifacts["registration-plan.json"].read_bytes())).decode())
         receipt = strict_json(artifacts["registration-receipt.json"].read_bytes())
         bind_registered_runtime_agents(portfolio, plan, receipt)
-        if plan.document["sampling"] != "model_defaults" or plan.document["model_deployment"] != "gpt-5-6-luna":
-            raise ValueError("worker requires the approved exact Luna model-default registration")
+        if (plan.document["sampling"] != "model_defaults"
+                or portfolio_model_decision(plan.document["model_deployment"], budget) != "approved"):
+            raise ValueError("worker requires an approved portfolio model-default registration "
+                             "whose rate floor the runtime budget meets")
     entries = {}
     for directory in ("agentic_itops", "agents", "tools"):
         for path in (ROOT / directory).rglob("*"):

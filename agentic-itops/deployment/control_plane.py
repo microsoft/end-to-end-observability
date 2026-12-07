@@ -49,12 +49,13 @@ def approval_plan(manifest_path: Path, package: Path, subscription: str, resourc
         "sql_admin_id": f"{scope}/providers/Microsoft.Sql/servers/{sql_name}/administrators/ActiveDirectory",
         "temporary_sql_admin_object_id": bootstrap_object_id,
         "restore_sql_admin_object_id": original_operator_object_id,
-        "operations": ["stop-bootstrap", "disable-bootstrap-gate", "start-unprivileged-bootstrap",
+        "operations": ["stop-bootstrap", "disable-bootstrap-gate", "conditionally-enable-disarmed-bootstrap",
+                       "start-unprivileged-bootstrap", "verify-enabled-bootstrap-SCM-readiness",
                        "entra-scm-upload", "stop-bootstrap",
                        *(["temporary-sql-admin"] if set(manifest["operations"]) & {"migrate", "grants"} else []),
                        "bootstrap-settings", "start-bootstrap", "poll-private-journal", "stop-bootstrap",
                        *(["restore-sql-admin"] if set(manifest["operations"]) & {"migrate", "grants"} else []),
-                       "remove-bootstrap-secret-setting"],
+                       "remove-bootstrap-secret-setting", "restore-original-disabled-state"],
         "data_operations": manifest["operations"], "deployment_id": manifest["deployment_id"],
     }
 
@@ -194,10 +195,52 @@ def verify_runtime_identities(plan: dict, manifest: dict, operator: Operator) ->
             raise BootstrapError("live runtime UAMI object/client pair differs from the approved SQL grant target")
 
 
+def inactive_bootstrap(properties: dict) -> bool:
+    return (properties.get("state") == "Stopped"
+            or (properties.get("state") == "Disabled" and properties.get("enabled") is False))
+
+
+def wait_bootstrap_scm(scm: str, operator: Operator, *, wait=time.sleep, attempts=12) -> None:
+    """Read-only readiness polling happens before any new ZIP submission intent."""
+    from .provider_verification import strict_json
+    for index in range(attempts):
+        response = operator.request("GET", scm + "/api/deployments", accepted=(200, 202, 403, 404, 429, 502, 503, 504))
+        if response.status_code == 200:
+            entries = strict_json(response.content)
+            if not isinstance(entries, list) or len(entries) > 1000 or any(not isinstance(x, dict) for x in entries):
+                raise BootstrapError("bootstrap SCM readiness inventory is invalid")
+            return
+        if response.status_code == 403 and not any(
+                marker in response.text[:8192].lower() for marker in ("web app is stopped", "site is disabled")):
+            raise BootstrapError("bootstrap SCM access denied; no permissions will be granted")
+        if index + 1 < attempts:
+            wait(5)
+    raise BootstrapError("bootstrap SCM not ready within bounded read-only checks; no new ZIP submitted by this invocation")
+
+
+def wait_bootstrap_enabled(site_id: str, operator: Operator, expected: bool,
+                           *, wait=time.sleep, attempts=12) -> dict:
+    for index in range(attempts):
+        properties = operator.request("GET", ARM + site_id + WEB_API).json()["properties"]
+        if properties.get("enabled") is expected:
+            return properties
+        if index + 1 < attempts:
+            wait(5)
+    raise BootstrapError("bootstrap enabled-state transition not confirmed by bounded readback")
+
+
+def failure_metadata(exc: BaseException, stage: str) -> dict:
+    return {"stage": stage, "error_type": type(exc).__name__,
+            **({"reason": str(exc)} if isinstance(exc, BootstrapError) else {})}
+
+
 def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journal: Journal,
             *, prepare_only: bool = False) -> dict:
     site_id, admin_id = plan["bootstrap_site_id"], plan["sql_admin_id"]
     needs_sql = bool(set(manifest["operations"]) & {"migrate", "grants"})
+    verification_only = manifest["operations"] == ["verify-deployments"]
+    if verification_only and "provider-verification-intent" in journal.data:
+        raise BootstrapError("existing provider verification intent; no automatic reactivation permitted")
     if journal.data.get("approval", plan) != plan:
         raise BootstrapError("recovery journal is bound to a different approval")
     if (journal.data.get("upload", {}).get("state") == "intent"
@@ -205,6 +248,8 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
         raise BootstrapError("uncertain previous bootstrap upload; reconcile its receipt before retrying")
     if journal.data.get("admin-window", {}).get("state") not in (None, "restored"):
         raise BootstrapError("previous administrator window is unresolved; restore it first")
+    if journal.data.get("enabled-window", {}).get("state") not in (None, "restored"):
+        raise BootstrapError("previous enabled-state window is unresolved; explicit cleanup/reconciliation required")
     values = {
         "ITOPS_BOOTSTRAP_MANIFEST_SHA256": plan["manifest_sha256"],
         "ITOPS_BOOTSTRAP_AUTHORIZED": "true",
@@ -216,6 +261,9 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
             raise BootstrapError("review OIDC secret environment variable is missing")
         values["ITOPS_REVIEW_ENTRA_CLIENT_SECRET"] = secret
     site = operator.request("GET", ARM + site_id + WEB_API).json()
+    original_enabled = site.get("properties", {}).get("enabled")
+    if type(original_enabled) is not bool:
+        raise BootstrapError("explicit bootstrap enabled state required before activation")
     identities = site.get("identity", {}).get("userAssignedIdentities", {})
     if len(identities) != 1:
         raise BootstrapError("bootstrap must have exactly its own isolated UAMI")
@@ -236,7 +284,7 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
     if settings.get("WEBSITES_ENABLE_APP_SERVICE_STORAGE") != "true":
         raise BootstrapError("persistent bootstrap recovery storage must be enabled")
     prepared = journal.data.get("upload", {}).get("state") == "complete"
-    if prepared and (site.get("properties", {}).get("state") != "Stopped"
+    if prepared and (not inactive_bootstrap(site.get("properties", {}))
                      or settings.get("ITOPS_BOOTSTRAP_AUTHORIZED") != "false"):
         raise BootstrapError("prepared bootstrap must be stopped and disarmed before resuming")
     config = operator.request("GET", ARM + site_id + "/config/web" + WEB_API).json()["properties"]
@@ -263,6 +311,8 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
     journal.save("approval", plan)
     original_error = None
     admin_intent = False
+    enabled_intent = False
+    stage = "disarm-before-build"
     scm = f"https://{manifest['bootstrap_site']}.scm.azurewebsites.net"
     try:
         if not prepared:
@@ -270,13 +320,39 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
             operator.settings(site_id, {"ITOPS_BOOTSTRAP_AUTHORIZED": "false"},
                               remove=("ITOPS_REVIEW_ENTRA_CLIENT_SECRET", "ITOPS_BOOTSTRAP_MANIFEST_SHA256",
                                       "ITOPS_BOOTSTRAP_ATTEMPT_ID", "ITOPS_SOURCE_PROBE_WITNESS_JSON"))
-            # Start disarmed only for a new build, not when resuming its verified receipt.
+        if original_enabled is False:
+            # POST /start does not enable an administratively disabled site.
+            stage = "enable-disarmed-bootstrap"
+            current_settings = operator.request(
+                "POST", ARM + site_id + "/config/appsettings/list" + WEB_API).json()["properties"]
+            if (current_settings.get("ITOPS_BOOTSTRAP_AUTHORIZED") != "false"
+                    or any(key in current_settings for key in (
+                        "ITOPS_REVIEW_ENTRA_CLIENT_SECRET", "ITOPS_BOOTSTRAP_MANIFEST_SHA256",
+                        "ITOPS_BOOTSTRAP_ATTEMPT_ID", "ITOPS_SOURCE_PROBE_WITNESS_JSON"))):
+                raise BootstrapError("bootstrap must be disarmed and unbound before enabling")
+            journal.save("enabled-window", {"state": "intent", "original_enabled": False, "site_id": site_id})
+            enabled_intent = True
+            operator.request("PATCH", ARM + site_id + WEB_API,
+                             json={"properties": {"enabled": True}}, accepted=(200, 202))
+            wait_bootstrap_enabled(site_id, operator, True)
+        if not prepared or enabled_intent:
+            stage = "start-disarmed-bootstrap"
             operator.request("POST", ARM + site_id + "/start" + WEB_API, accepted=(200, 202))
+        if enabled_intent:
+            stage = "bootstrap-SCM-readiness"
+            wait_bootstrap_scm(scm, operator)
+        stage = "bootstrap-upload"
         upload_bootstrap(package, plan["package_sha256"], scm, operator, journal)
-        if not prepared:
+        if not prepared or enabled_intent:
             operator.request("POST", ARM + site_id + "/stop" + WEB_API, accepted=(200, 202))
         if prepare_only:
             return {"state": "prepared", "bootstrap_stopped": True, "data_operations_executed": False}
+        if verification_only:
+            journal.save("provider-verification-intent", {
+                "manifest_sha256": plan["manifest_sha256"], "attempt_id": values["ITOPS_BOOTSTRAP_ATTEMPT_ID"],
+                "state": "intent", "automatic_retry": False,
+            })
+        stage = "bootstrap-arming"
         if "probe-source" in manifest["operations"]:
             witness = source_witness(manifest, os.environ.get("ITOPS_SOURCE_PROBE_WITNESS_JSON", ""))
             values["ITOPS_SOURCE_PROBE_WITNESS_JSON"] = canonical(witness).decode()
@@ -290,6 +366,7 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
             journal.save("admin-window", {**journal.data["admin-window"], "state": "temporary"})
         operator.settings(site_id, values)
         operator.request("POST", ARM + site_id + "/start" + WEB_API, accepted=(200, 202))
+        stage = "bootstrap-private-journal"
         receipt_url = scm + f"/api/vfs/data/itops-bootstrap/{manifest['deployment_id']}.json"
         for _ in range(360):
             response = operator.request("GET", receipt_url, accepted=(200, 404))
@@ -300,28 +377,90 @@ def execute(plan: dict, manifest: dict, package: Path, operator: Operator, journ
                     time.sleep(5)
                     continue
                 if receipt.get("bootstrap", {}).get("state") == "complete":
+                    if verification_only:
+                        from .provider_verification import validate_receipt, strict_json
+                        from datetime import datetime, timezone
+                        receipt = strict_json(response.content)
+                        verified = receipt["verify-deployments"]
+                        validate_receipt(verified["receipt"], manifest, plan["manifest_sha256"],
+                                         values["ITOPS_BOOTSTRAP_ATTEMPT_ID"])
+                        if (verified["state"] != "complete"
+                                or sha256(canonical(verified["receipt"])).hexdigest() != verified["receipt_sha256"]):
+                            raise BootstrapError("provider verification receipt hash/state differs")
+                        journal.save("provider-verification-readback", {
+                            "source_url": receipt_url, "observed_at_utc": datetime.now(timezone.utc).isoformat(),
+                            "manifest_sha256": plan["manifest_sha256"],
+                            "attempt_id": values["ITOPS_BOOTSTRAP_ATTEMPT_ID"],
+                            "receipt_sha256": verified["receipt_sha256"],
+                            "journal_sha256": sha256(canonical(receipt)).hexdigest(),
+                        })
                     journal.save("bootstrap-result", receipt)
                     break
                 if receipt.get("bootstrap", {}).get("state") == "failed":
+                    journal.save("bootstrap-failure", receipt)
+                    if verification_only:
+                        journal.save("provider-verification-failure", {
+                            "state": "failed", "attempt_id": values["ITOPS_BOOTSTRAP_ATTEMPT_ID"],
+                            "operation": receipt.get("verify-deployments", {}),
+                        })
                     raise BootstrapError("bootstrap failed; inspect sanitized private journal")
             time.sleep(5)
         else:
             raise BootstrapError("bootstrap execution polling budget expired")
     except BaseException as exc:
         original_error = exc
+        try:
+            journal.save("execution-failure", failure_metadata(exc, stage))
+        except OSError:
+            pass
     finally:
         # Stop first: never continue privileged work after the administrator is restored.
         try:
-            operator.request("POST", ARM + site_id + "/stop" + WEB_API, accepted=(200, 202))
-        finally:
             try:
-                if admin_intent:
-                    operator.set_admin(admin_id, existing)
-                    journal.save("admin-window", {**journal.data["admin-window"], "state": "restored"})
+                operator.request("POST", ARM + site_id + "/stop" + WEB_API, accepted=(200, 202))
             finally:
-                operator.settings(site_id, {"ITOPS_BOOTSTRAP_AUTHORIZED": "false"},
-                                  remove=("ITOPS_REVIEW_ENTRA_CLIENT_SECRET", "ITOPS_BOOTSTRAP_MANIFEST_SHA256",
-                                          "ITOPS_BOOTSTRAP_ATTEMPT_ID", "ITOPS_SOURCE_PROBE_WITNESS_JSON"))
+                try:
+                    if admin_intent:
+                        operator.set_admin(admin_id, existing)
+                        journal.save("admin-window", {**journal.data["admin-window"], "state": "restored"})
+                finally:
+                    try:
+                        operator.settings(site_id, {"ITOPS_BOOTSTRAP_AUTHORIZED": "false"},
+                                          remove=("ITOPS_REVIEW_ENTRA_CLIENT_SECRET", "ITOPS_BOOTSTRAP_MANIFEST_SHA256",
+                                                  "ITOPS_BOOTSTRAP_ATTEMPT_ID", "ITOPS_SOURCE_PROBE_WITNESS_JSON"))
+                    finally:
+                        if enabled_intent:
+                            operator.request("PATCH", ARM + site_id + WEB_API,
+                                             json={"properties": {"enabled": False}}, accepted=(200, 202))
+                            wait_bootstrap_enabled(site_id, operator, False)
+            if verification_only or enabled_intent:
+                from datetime import datetime, timezone
+                stopped = operator.request("GET", ARM + site_id + WEB_API).json()
+                disarmed = operator.request(
+                    "POST", ARM + site_id + "/config/appsettings/list" + WEB_API).json()["properties"]
+                if (not inactive_bootstrap(stopped.get("properties", {}))
+                        or (enabled_intent and stopped.get("properties", {}).get("enabled") is not False)
+                        or disarmed.get("ITOPS_BOOTSTRAP_AUTHORIZED") != "false"
+                        or any(key in disarmed for key in (
+                            "ITOPS_REVIEW_ENTRA_CLIENT_SECRET", "ITOPS_BOOTSTRAP_MANIFEST_SHA256",
+                            "ITOPS_BOOTSTRAP_ATTEMPT_ID", "ITOPS_SOURCE_PROBE_WITNESS_JSON"))):
+                    raise BootstrapError("private verification cleanup not confirmed stopped/disarmed")
+                if enabled_intent:
+                    journal.save("enabled-window", {"state": "restored", "original_enabled": False,
+                                                   "site_id": site_id, "enabled": False})
+                journal.save("provider-verification-cleanup" if verification_only else "bootstrap-cleanup", {
+                    "state": "verified", "bootstrap_site_id": site_id,
+                    "observed_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "stopped": True, "disarmed": True, "authorization_settings_removed": True,
+                })
+        except BaseException as cleanup_error:
+            try:
+                journal.save("cleanup-failure", failure_metadata(cleanup_error, "bootstrap-cleanup"))
+            except OSError:
+                pass
+            if original_error is not None:
+                raise original_error from cleanup_error
+            raise
     if original_error:
         raise original_error
     return {"state": "complete", "sql_operator_restored": needs_sql, "bootstrap_stopped": True}

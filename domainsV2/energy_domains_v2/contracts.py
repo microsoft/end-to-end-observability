@@ -32,6 +32,7 @@ INVENTORY_SURFACES = (
     "midstream-inventory", "downstream-inventory",
 )
 SURFACES = MONITORING_SURFACES + INVENTORY_SURFACES
+REPLAY_IDENTITY_CAPS = {surface: 14 if surface == "midstream" else 10 for surface in SURFACES}
 
 
 def domain_for(surface: str) -> str:

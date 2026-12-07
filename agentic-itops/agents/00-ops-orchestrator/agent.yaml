@@ -1,4 +1,5 @@
 name: ops-orchestrator
+output_contract_version: us93-portfolio-v2
 display_name: Ops Orchestrator
 model: gpt-4o
 temperature: 0.2
@@ -41,7 +42,7 @@ identity:
 output_schema:
   type: object
   additionalProperties: false
-  required: [status, citations, evidence_gaps, incident_fingerprint, summary, hypotheses, proposed_action, gate_decision, handoff]
+  required: [status, citations, evidence_gaps, summary, hypotheses, proposed_action, gate_decision, handoff]
   properties:
     status: { type: string, enum: [completed, insufficient_evidence] }
     citations:
@@ -59,7 +60,6 @@ output_schema:
       type: array
       minItems: 0
       items: { type: string, minLength: 1 }
-    incident_fingerprint: { type: string, minLength: 1 }
     summary: { type: string, minLength: 1 }
     hypotheses:
       type: array

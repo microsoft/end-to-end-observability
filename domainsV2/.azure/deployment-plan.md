@@ -2,6 +2,170 @@
 
 Status: Deployed
 
+## Current change: Story 93 M6 Midstream compressor
+
+**Producer prerequisite deployed and verified at 2026-09-20T22:40:31Z.**
+This is not overall M6 Watch/detection acceptance. The source is idle/drained;
+no compressor run or model invocation has started.
+
+The user approved extending this existing producer with genuine synthetic
+Midstream compressor telemetry while preserving the pump scenario. No Upstream
+observations may be relabeled. The accepted Story 92 deployment below remains the predecessor.
+
+Use the existing subscription, Central US app/resource group, managed identity,
+storage, workspace, ingestion path and guarded source-ZIP publishing recipe.
+No new infrastructure, roles, access exceptions, capacity or limit increases
+except the explicitly bounded Midstream observation-identity count described
+below. The original nine surfaces and observation-only consumer access remain.
+
+Author four standalone fictional gas-compressor channels, with no asserted
+process connection to the existing liquid pump: suction/discharge pressure (kPa),
+power (kW), vibration (index). Preserve all ten existing Midstream identities,
+their order, values and context in existing scenarios; append four new identities
+and cap only Midstream at fourteen. All other surfaces remain capped at ten.
+New compressor degradation leaves the original pump at normal; pump degradation
+leaves the compressor normal. Keep detector labels out of observations.
+
+Regenerate fixtures from governed authoring sources, retain provenance, and
+prove deterministic output, cross-scenario preservation, recovery, envelope and
+size/transport limits. Existing packaged fixtures must not be manually edited.
+Validate and freeze exact release bytes before publishing. The replay-version
+change requires the existing maintenance-mode barrier, all writers stopped and
+drained, immutable verified state archive and conditional transition using the
+authorized app-container managed identity. Preserve accounting; no live state
+deletion, automatic reset, startup migration or new public endpoint.
+
+Source, Watch Pack and portal acceptance are coordinated in
+`agentic-itops\.azure\deployment-plan.md`. Deployment authority for this change
+requires fresh azure-validate completion and a populated validation proof; old
+Story 92 checks below are history, not authorization for new bytes.
+
+### M6 r1 prepared release
+
+The producer implementation is frozen. Local validation completed 251 tests,
+including two-hour delivery, preservation, recovery, bounds and checkout
+portability. All 223 governed support hashes match. An isolated copied-kit
+rebuild produced 176 byte-identical generated artifacts. The actual unchanged
+`agentic-itops` consumer parsed all 1,758 authored observations across every
+surface/scenario successfully; this is offline contract proof, not live detection.
+
+Package: `build\m6-release-r1\domains-v2.zip`, 426 entries / 5,981,371 bytes,
+SHA `1dc950a641e31eaf5ac3a82b75d506b65487ea9f731997422a928ddd1cfc4818`.
+All entries match current source; 20 application/operator Python files parse
+under the hosted Python 3.11 syntax contract.
+Preparation proof: `build\m6-release-r1\preparation-proof.json`, SHA
+`b42117772102d3d2986354998b3b815f6d70722e86f52ec7b2a0cc7f812961b4`.
+Old fixture:
+`0e32099460b440ee80c1e9da039420febb47cfc05e8776948532fa1cb620ea65`.
+New fixture:
+`c83d2b61f57ca03c9da29d9f6eae005267fc7636a95efc9479346412f1d2064a`.
+The packaged transition CLI remains unchanged, SHA
+`b6ded3549478010aa2cd051e1e85b0cd8e6286911cc0fced473030d5f88de0b3`.
+
+Current-target verification found the existing producer plan is **F1 / Free,
+capacity 1**, not the historical Story 92 B2 plan size described below.
+The first read-only guard failed because it incorrectly assumed that historical
+size. Direct plan readback confirmed F1; preserve that actual existing capacity,
+with no scaling or cost increase. The producer is a bounded synthetic
+demonstration, not a claim of always-on production telemetry or a Free-tier SLA.
+The failed guard receipt remains retained; a fresh guard must verify the corrected
+current-target pin before delivery.
+
+Read-only live preflight proved the existing authenticated SSH tunnel and
+`bash -lc` app-container session can read Blob replay state using the existing
+managed identity and perimeter. No environment values/credentials were printed
+or copied. At 2026-09-20T21:57:38Z, the source was stopped/drained, with 15,217
+global accepted records and 7,320,081 daily bytes. Both temporary tunnels closed.
+
+After fresh azure-validate and azure-deploy gates, the code-only sequence is:
+1. Recheck target, exact serving predecessor, idle/drained state, original settings
+   and role/network boundaries; retain immutable intent.
+2. Enable the existing maintenance barrier; verify it and all writers quiescent.
+3. Publish only the frozen ZIP; wait for exact Oryx completion before any restart.
+4. Verify the new fixture is served under maintenance. Use the packaged,
+   hash-checked transition CLI in the existing login-shell/managed-identity
+   context: dry-run first, then the explicitly old-version-bound conditional
+   apply with immutable archive and readback.
+5. Verify preserved accounting/archive and new idle state, restore the exact
+   previous maintenance setting, and verify actual healthy serving. Do not start
+   generation until the independently validated Watch deployment is ready.
+
+### Section 7: M6 r1 validation proof
+
+Checks passed at 2026-09-20T22:20:17Z; immutable receipt:
+`build\m6-release-r1\validation-proof.json`, SHA
+`c12e18cd7d173fd4bb36aad6338a22999c243290ff86e1f71e84908dbd3b0a69`.
+The receipt binds the exact package/preparation proof, current-source equality,
+251 producer tests, 1,758 actual consumer parses, 176 reproducible artifacts,
+223 support hashes, Python 3.11 syntax and all 15 current-target guardrails.
+The initial stale-B2 guard failure remains retained; corrected readback pins
+the existing F1/Free capacity 1 without changing it.
+
+Commands/results: existing `scripts\package.ps1` passed; the frozen package was
+recompared with every current source member. `az account show` confirmed the
+approved subscription/tenant. `az bicep build` compiled `infra\main.bicep`,
+`infra\readiness.bicep` and `infra\perimeter-association.bicep`; output hashes are
+in the receipt. `git diff --exit-code -- infra` confirmed no infrastructure
+changes. `az policy assignment list --scope` for the existing producer RG with
+`--disable-scope-strict-match` returned zero effective/inherited assignments.
+The read-only `inspect-m6-producer.py` verified exact old serving fixture,
+completed idle provider deployment, stopped/drained source, keyless storage,
+Disabled/Deny/None storage fallback, enforced NSP and sole subscription rule.
+
+Static role review: the unchanged system identity retains resource-scoped Blob
+Data Contributor and Monitoring Metrics Publisher; the readiness role uses the
+existing workspace scope plus the exact `EnergyObservations_CL` table condition,
+not audit access. No new permission or network operation is required. The
+workflow must finish before setting plan status to Validated or deploying.
+
+All validation checks pass:
+- [x] Core validation: CLI/auth and approved existing target; frozen source-ZIP
+  and local/consumer tests; compile unchanged relevant Bicep. ARM deployment
+  validation/what-if are not applicable: M6 provisions no infrastructure and
+  executes no ARM template deployment; it publishes the exact source package.
+- [x] Docker build: not applicable to the existing built-in Python 3.11 host.
+- [x] Azure Policy validation at the existing approved resource-group scope,
+  including inherited assignments.
+- [x] Static role verification: unchanged app identity, Blob state writer,
+  DCR publisher and observation-only conditional readiness read.
+- [x] Record immutable validation proof.
+- [x] Complete all validation checks and set status through azure-validate.
+
+### M6 r1 producer delivery and state-transition proof
+
+Exact source deployment completed under the verified maintenance barrier.
+Provider deployment `0699436e-c30a-4d16-9330-4bb0ce77abf3` completed its build at
+22:30:15Z and reported RuntimeSuccessful for one instance. Actual serving
+reported the new fixture with maintenance enabled and worker disabled. The
+authorized app-container session independently verified all 426 expected
+package files before running the unchanged transition CLI.
+
+The old-version/ETag/hash-bound dry run was followed by one conditional apply.
+An independent read verified the immutable archive, new stopped state and exact
+preservation of all accounting fields. Archive key:
+`replay-archive-85d0e4d0501b8a65d1ab95f1f841b7cab3a15c2b20feb68e2823ec549385bb74`.
+Archive SHA:
+`d600c1d7a9845465770b6774d3368682da45c66511413cbcb6e60c115e6027bd`.
+Accounting SHA before and after:
+`5820eeb0cef50a8bc1e4d9cc3430dc07c5712efa7025f9646bad2cad9a440d61`.
+No state or historical evidence was deleted.
+
+The temporary maintenance setting was removed, restoring its original absence;
+all other settings and startup command remained unchanged. The tunnel closed.
+Final live guardrails passed: F1 capacity 1 preserved, source idle/drained,
+new fixture served, keyless storage with enforced NSP and fail-closed fallback.
+Live role verification confirmed exactly the existing Blob writer, DCR
+publisher, and workspace query role with the observation-only table condition.
+The Midstream API exposes both compressor and pump degradation among eight
+scenarios. No resources, roles, network exceptions or model calls were added.
+
+Endpoint: https://iot-dv2-us92-0914-app.azurewebsites.net
+
+Sealed prerequisite proof: `build\m6-release-r1\source-deployment-verified.json`,
+SHA `d3f47ca98c77bd6eec5009e66b56256b36e5791e4fc3d12d5413ef5c504ec2e8`.
+Generation remains stopped until the independently validated Watch-side rollout
+and bounded normal/change/recovery acceptance are ready.
+
 All producer stages were individually validated and what-if reviewed after
 their predecessors existed, then provisioned successfully. The reviewed ZIP
 was published and its hosted nine-surface acceptance run passed.

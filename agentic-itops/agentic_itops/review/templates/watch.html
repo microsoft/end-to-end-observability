@@ -1,0 +1,285 @@
+{% set pump_watch_id = 'midstream-observations-v1' %}
+{% set scope_catalog = watch_scope_catalog|default(none) %}
+{% set scope_id = selected_watch_id|default(pump_watch_id, true) %}
+{% set chosen = namespace(value=none) %}
+{% if scope_catalog and scope_catalog.schema_version == 'watch-scope-catalog-v1' %}
+  {% for scope in scope_catalog.scopes %}{% if scope.watch_id == scope_id %}{% set chosen.value = scope %}{% endif %}{% endfor %}
+{% endif %}
+{% set legacy_scope = scope_catalog is none and scope_id == pump_watch_id %}
+{% set analysis_enabled = config.WATCH_ANALYSIS_UI_ENABLED and (legacy_scope or (chosen.value and chosen.value.capabilities.analysis_read)) %}
+{% set agent_enabled = config.WATCH_AGENT_UI_ENABLED and (legacy_scope or (chosen.value and chosen.value.capabilities.agent_read)) %}
+{% set recipe_enabled = config.WATCH_RECIPE_UI_ENABLED and scope_id == pump_watch_id and (legacy_scope or (chosen.value and chosen.value.capabilities.recipe_read)) %}
+{% set outputs_enabled = config.WATCH_OUTPUTS_UI_ENABLED and (legacy_scope or (chosen.value and chosen.value.capabilities.outputs_read is not sameas false)) %}
+{% set notifications_enabled = config.WATCH_NOTIFICATIONS_UI_ENABLED and chosen.value and chosen.value.capabilities.notifications_read is sameas true %}
+{% set reactive_enabled = config.WATCH_REACTIVE_UI_ENABLED and chosen.value and chosen.value.capabilities.reactive_read is sameas true %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Continuous Midstream Watch</title>
+  <script nonce="{{ nonce }}">
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+  </script>
+  <script nonce="{{ nonce }}">
+  (() => {
+    const explicitTheme = new URLSearchParams(location.search).get("scoutTheme");
+    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      document.documentElement.dataset.theme = ["light", "dark"].includes(explicitTheme)
+        ? explicitTheme : systemTheme.matches ? "dark" : "light";
+    };
+    applyTheme();
+    systemTheme.addEventListener("change", applyTheme);
+  })();
+  </script>
+  <script id="watch-scope-bootstrap" type="application/json" nonce="{{ nonce }}">{{ {
+    'catalog': scope_catalog,
+    'selected_watch_id': scope_id,
+    'capabilities': {
+      'analysis_read': true if analysis_enabled else false,
+      'agent_read': true if agent_enabled else false,
+      'recipe_read': true if recipe_enabled else false,
+      'outputs_read': true if outputs_enabled else false,
+      'notifications_read': true if notifications_enabled else false,
+      'reactive_read': true if reactive_enabled else false
+    }
+  }|tojson }}</script>
+  <link rel="stylesheet" href="/static/watch.css">
+  <script src="/static/watch.js" defer></script>
+  {% if analysis_enabled %}<script src="/static/watch-analysis.js" defer></script>{% endif %}
+  {% if agent_enabled %}<script src="/static/watch-agent.js" defer></script>{% endif %}
+  {% if recipe_enabled %}<script src="/static/watch-recipes.js" defer></script>{% endif %}
+  {% if outputs_enabled %}<script src="/static/watch-outputs.js" defer></script>{% endif %}
+  {% if notifications_enabled %}<script src="/static/watch-notifications.js" defer></script>{% endif %}
+  {% if reactive_enabled %}<script src="/static/watch-reactive.js" defer></script>{% endif %}
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to watch</a>
+  <header class="masthead">
+    <a href="/">← Review workspace</a>
+    <span class="badge">Synthetic evidence · Read-only</span>
+  </header>
+  <main id="main">
+    <div class="page-heading">
+      <div><p class="eyebrow">MIDSTREAM / OPERATOR PORTAL</p><h1>Continuous Midstream Watch</h1>
+      <p class="intro">Collection, numerical findings and retained AI reviews. Follow a change from observation to cited evidence.</p></div>
+      <button id="refresh-all" type="button">Refresh all views</button>
+    </div>
+    <aside class="notice" aria-label="Safety boundary">
+      <strong>Observation, not operation.</strong> Synthetic evidence only. Collection status is not equipment health.
+      Observed recovery is not equipment repair. No alerts, remediation or operational actions are enabled.
+      {% if not config.WATCH_AGENT_UI_ENABLED and not config.WATCH_ANALYSIS_UI_ENABLED %}
+      No anomaly detection, AI analysis, alerts, or operational actions are enabled by this watch.
+      {% elif not config.WATCH_AGENT_UI_ENABLED %}No AI interpretation is enabled in this view.{% endif %}
+    </aside>
+
+    <nav class="section-nav" aria-label="Watch sections">
+      <a href="#health">Service health</a><a href="#observations">Observed runs</a>
+      {% if analysis_enabled %}<a href="#numerical">Numerical evidence</a>{% endif %}
+      {% if agent_enabled %}<a href="#assessments">Agent reviews</a>{% endif %}
+      {% if recipe_enabled %}<a href="#recipes">Historical recipe evaluation</a>{% endif %}
+      {% if outputs_enabled %}<a href="#outputs">Cases &amp; notification previews</a>{% endif %}
+      {% if notifications_enabled %}<a href="#notifications">Delivery receipts</a>{% endif %}
+      {% if reactive_enabled %}<a href="#reactive">Reactive investigations</a>{% endif %}
+    </nav>
+    <div class="scope-bar">
+      <div><label for="watch-scope">Analytical scope</label><select id="watch-scope" autocomplete="off" aria-describedby="watch-scope-note">
+        {% if chosen.value %}
+          {% for scope in scope_catalog.scopes %}<option value="{{ scope.watch_id }}"{% if scope.watch_id == scope_id %} selected{% endif %}>{{ scope.label }}</option>{% endfor %}
+        {% elif legacy_scope %}<option value="{{ pump_watch_id }}">Pump</option>
+        {% else %}<option value="">Scope unavailable</option>{% endif %}
+      </select></div>
+      <p id="watch-scope-note">Changing analytical scope opens a new page and resets run and detail selections. Both scopes read the same full Midstream collection; pack coverage and agent profiles remain separate.</p>
+    </div>
+    <p id="watch-scope-status" role="status" aria-live="polite"></p>
+    {% if config.WATCH_ANALYSIS_UI_ENABLED and not analysis_enabled %}<p class="notice">Numerical evidence reads are unavailable in this analytical scope. This does not establish operational health or scheduling state.</p>{% endif %}
+    {% if config.WATCH_AGENT_UI_ENABLED and not agent_enabled %}<p class="notice">Agent assessment reads are unavailable in this analytical scope. This does not establish operational health or scheduling state.</p>{% endif %}
+    {% if chosen.value %}<details><summary>Selected analytical scope bindings</summary><pre>{{ chosen.value|tojson(indent=2) }}</pre></details>{% endif %}
+    {% if config.WATCH_RECIPE_UI_ENABLED and scope_id != pump_watch_id %}
+    <p id="recipe-not-applicable" class="notice">Historical recipe evaluation is pump-only and is not applicable to this analytical scope. No pump comparisons are loaded here.</p>
+    {% endif %}
+    <div class="scope-bar">
+      <div><label for="run-filter">Run scope</label><select id="run-filter"><option value="">All retained runs</option></select></div>
+      <p id="scope-note">Only bounded, returned records are shown. A run absent from a layer is not proof of health or full coverage.</p>
+    </div>
+
+    <div id="health" class="health-grid" aria-label="Independent service health">
+      <section class="health-card" aria-label="Watch status">
+        <div class="toolbar"><h2>Collection status</h2><button id="refresh" class="quiet" type="button">Refresh collection</button></div>
+        <p id="collection-state" class="headline-state">Not yet retrieved</p>
+        <p id="request-status" role="status" aria-live="polite">Loading watch status…</p>
+        <dl id="summary" class="metrics"></dl>
+        <p class="footnote">Shared Midstream collector — not filtered by analytical scope. Collector checks and source observations have different clocks.</p>
+      </section>
+      {% if analysis_enabled %}
+      <section class="health-card" aria-label="Numerical service health">
+        <div class="toolbar"><h2>Numerical monitoring</h2><button id="analysis-refresh" class="quiet" type="button">Refresh analysis</button></div>
+        <p id="analysis-state" class="headline-state">Not yet retrieved</p>
+        <p id="analysis-request-status" role="status" aria-live="polite">Loading numerical monitoring status…</p>
+        <dl id="analysis-summary" class="metrics"></dl>
+        <p class="footnote">Reference changes are not confirmed equipment faults.</p>
+      </section>
+      {% endif %}
+      {% if agent_enabled %}
+      <section class="health-card" aria-label="Agent service health">
+        <div class="toolbar"><h2>Agent review service</h2><button id="agent-refresh" class="quiet" type="button">Refresh assessments</button></div>
+        <p id="agent-state" class="headline-state">Not yet retrieved</p>
+        <p id="agent-request-status" role="status" aria-live="polite">Loading automatic review status…</p>
+        <dl id="agent-summary" class="metrics"></dl>
+        <p class="footnote">Paused scheduling does not erase retained assessments.</p>
+      </section>
+      {% endif %}
+    </div>
+
+    <section id="observations" aria-labelledby="observations-heading">
+      <div class="section-heading"><div><p class="eyebrow">01 / COLLECTION</p><h2 id="observations-heading">Observed runs</h2></div><span class="badge">Source freshness</span></div>
+      <p>Complete means complete as queried, not proof that every expected asset reported. Missing data never means recovery.</p>
+      <p id="collection-bounds" class="bounds"></p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Observed runs table"><table>
+        <thead><tr><th scope="col">Run</th><th scope="col">Captured rows</th><th scope="col">Latest source observation (UTC)</th><th scope="col">Source age at read</th><th scope="col">Query coverage</th></tr></thead>
+        <tbody id="runs"></tbody>
+      </table></div>
+      <details><summary>Collection provenance</summary><pre id="details"></pre></details>
+    </section>
+
+    {% if analysis_enabled %}
+    <section id="numerical" aria-label="Numerical monitoring">
+      <div class="section-heading"><div><p class="eyebrow">02 / NUMERICAL EVIDENCE</p><h2>Findings &amp; signal coverage</h2></div><span class="badge">Revision-bound</span></div>
+      <p>Insufficient evidence is not normal operation. Recovery means valid measurements returned to the selected reference range, not that equipment was repaired.</p>
+      <p id="analysis-bounds" class="bounds"></p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Asset findings table"><table>
+        <thead><tr><th scope="col">Asset / signals</th><th scope="col">Run</th><th scope="col">Finding state</th><th scope="col">Inspect</th></tr></thead>
+        <tbody id="analysis-findings"></tbody>
+      </table></div>
+      <h3>Run reference readiness</h3>
+      <p>Choose a run to inspect covered and uncovered signals, reference/current values and quality at an exact retained revision. Detail reads do not invoke a model.</p>
+      <div id="analysis-runs" class="run-cards"></div>
+      <div id="analysis-panel" class="detail-panel" hidden tabindex="-1" aria-label="Selected numerical evidence">
+        <div class="toolbar"><h3 id="analysis-panel-title">Numerical evidence</h3><button id="analysis-close" class="quiet" type="button">Close evidence</button></div>
+        <p id="analysis-detail-status" role="status" aria-live="polite"></p>
+        <div id="analysis-detail"></div>
+      </div>
+      <details><summary>Numerical status provenance</summary><pre id="analysis-details"></pre></details>
+    </section>
+    {% endif %}
+
+    {% if agent_enabled %}
+    <section id="assessments" aria-label="Automatic agent assessments">
+      <div class="section-heading"><div><p class="eyebrow">03 / AGENT REVIEWS</p><h2>Automatic agent assessments</h2></div><span class="badge">Evidence-linked</span></div>
+      <p>Periodic reviews and change-triggered reviews interpret bounded evidence. No investigation request is needed.</p>
+      <p>Latest attempts and last available assessments are kept separate. Failed, uncertain, pending, running, outdated and profile-mismatched reviews are not healthy verdicts.</p>
+      <p id="agent-bounds" class="bounds"></p>
+      <div id="agent-assessments" class="review-cards"></div>
+      <div id="agent-panel" class="detail-panel" hidden tabindex="-1" aria-label="Selected agent assessment">
+        <div class="toolbar"><h3 id="agent-panel-title">Assessment detail</h3><button id="agent-close" class="quiet" type="button">Close assessment</button></div>
+        <p id="agent-detail-status" role="status" aria-live="polite"></p>
+        <div id="agent-detail"></div>
+      </div>
+      <details><summary>Agent service provenance</summary><pre id="agent-details"></pre></details>
+    </section>
+    {% endif %}
+    {% if recipe_enabled %}
+    <section id="recipes" aria-labelledby="recipe-heading">
+      <div class="section-heading">
+        <div><p class="eyebrow">RESEARCH / HISTORICAL EVALUATION</p><h2 id="recipe-heading">Recipe improvement &amp; comparison</h2></div>
+        <button id="recipe-refresh" class="quiet" type="button">Refresh historical evaluations</button>
+      </div>
+      <p class="notice"><strong>Historical evaluation only — not live monitoring.</strong>
+        Permission to evaluate a candidate is not permission to activate it. Qualified historical results do not change the current watch profile, establish equipment health, or authorize operational actions.</p>
+      <p>Current collection, numerical monitoring and agent reviews remain independent. This panel is plan-scoped; the run filter above does not narrow its historical case suite.</p>
+      <p class="footnote">Available means a retained job artifact, not a qualified candidate. Qualification requires a separate casewise comparison; none of these states indicates live equipment health.</p>
+      {% if agent_enabled %}
+      <p><a href="#assessments">Inspect the independent current watch profile and agent status</a>. Its exact profile identity is in Agent service provenance; candidate identities below never replace it.</p>
+      {% endif %}
+      <p id="recipe-request-status" role="status" aria-live="polite">Loading historical evaluation status…</p>
+      <dl id="recipe-summary" class="grid compact"></dl>
+      <p id="recipe-bounds" class="bounds"></p>
+      <div id="recipe-plans" class="recipe-plans"></div>
+      <div id="recipe-panel" class="detail-panel" hidden tabindex="-1" aria-label="Selected historical recipe evaluation">
+        <div class="toolbar"><h3 id="recipe-panel-title">Historical evaluation detail</h3><button id="recipe-close" class="quiet" type="button">Close historical detail</button></div>
+        <p id="recipe-detail-status" role="status" aria-live="polite"></p>
+        <div id="recipe-detail"></div>
+      </div>
+      <details><summary>Historical evaluation service provenance</summary><pre id="recipe-provenance"></pre></details>
+    </section>
+    {% endif %}
+    {% if outputs_enabled %}
+    <section id="outputs" aria-labelledby="outputs-heading">
+      <div class="section-heading">
+        <div><p class="eyebrow">CASE HISTORY / PREVIEW ONLY</p><h2 id="outputs-heading">Cases &amp; notification previews</h2></div>
+        <button id="outputs-refresh" class="quiet" type="button">Refresh cases</button>
+      </div>
+      <p class="notice"><strong>Synthetic / nonoperational — preview, not sent.</strong>
+        Numerical condition, AI assessment, delivery state and human case state are independent.
+        Observed recovery is not equipment repair or automatic case closure.
+        This read-only view cannot acknowledge, close or send anything.</p>
+      <p>Stable cases retain material changes as a timeline. Re-reading a case does not create another case or send a notification.
+        Routine normal observations stay quiet; absent cases or stale evidence are not proof of healthy equipment.</p>
+      <p id="outputs-request-status" role="status" aria-live="polite">Loading retained cases…</p>
+      <dl id="outputs-summary" class="grid compact"></dl>
+      <p id="outputs-bounds" class="bounds"></p>
+      <div id="outputs-cases" class="review-cards"></div>
+      <div id="outputs-panel" class="detail-panel" hidden tabindex="-1" aria-label="Selected case and notification preview">
+        <div class="toolbar"><h3 id="outputs-panel-title">Case history</h3><button id="outputs-dismiss" class="quiet" type="button">Dismiss case detail</button></div>
+        <p id="outputs-detail-status" role="status" aria-live="polite"></p>
+        <div id="outputs-detail"></div>
+      </div>
+      <details><summary>Case projection provenance</summary><pre id="outputs-provenance"></pre></details>
+    </section>
+    {% endif %}
+    {% if notifications_enabled %}
+    <section id="notifications" aria-labelledby="notifications-heading">
+      <div class="section-heading">
+        <div><p class="eyebrow">CONTROLLED NOTIFICATIONS / READ ONLY</p><h2 id="notifications-heading">Delivery receipts</h2></div>
+        <button id="notifications-refresh" class="quiet" type="button">Refresh delivery receipts</button>
+      </div>
+      <p class="notice"><strong>Synthetic / nonoperational.</strong> Admission, dispatch, workflow acceptance and a confirmed posted message are separate states.
+        HTTP acceptance does not prove a visible Teams message. Historical previews remain unsent and cannot be promoted here.
+        This page cannot send, retry, reconcile, acknowledge or close anything.</p>
+      <p>This view covers the selected analytical scope, not the run filter. No configured destination or an empty outbox is not proof of equipment health.</p>
+      <p id="notifications-request-status" role="status" aria-live="polite">Loading notification status...</p>
+      <dl id="notifications-summary" class="grid compact"></dl>
+      <div id="notifications-outbox" class="review-cards"></div>
+      <div id="notifications-panel" class="detail-panel" hidden tabindex="-1" aria-label="Selected delivery receipts">
+        <div class="toolbar"><h3>Delivery history</h3><button id="notifications-dismiss" class="quiet" type="button">Dismiss delivery detail</button></div>
+        <p id="notifications-detail-status" role="status" aria-live="polite"></p>
+        <div id="notifications-detail"></div>
+      </div>
+      <details><summary>Notification service provenance</summary><pre id="notifications-provenance"></pre></details>
+    </section>
+    {% endif %}
+    {% if reactive_enabled %}
+    <section id="reactive" aria-labelledby="reactive-heading">
+      <div class="section-heading">
+        <div><p class="eyebrow">REACTIVE INVESTIGATION / READ ONLY</p><h2 id="reactive-heading">Reactive investigations</h2></div>
+        <button id="reactive-refresh" class="quiet" type="button">Refresh investigations</button>
+      </div>
+      <p class="notice"><strong>Synthetic / nonoperational.</strong> Completed means retained investigation output, not approved or accepted.
+        Evidence freshness, investigation progress and human case state are independent.
+        Observed recovery is not equipment repair or case closure.
+        This page cannot trigger, execute, retry, reconcile, send, remediate, accept or close anything.</p>
+      <p>Investigations retain their original case, snapshot and revision. Likely causes and recommendations are unapproved findings,
+        not established physical causation or permission to act. This view follows the selected analytical scope and case link, not the run filter.</p>
+      <p id="reactive-request-status" role="status" aria-live="polite">Loading reactive investigations...</p>
+      <p id="reactive-request-error" class="error" role="alert"></p>
+      <dl id="reactive-summary" class="grid compact"></dl>
+      <div id="reactive-investigations" class="review-cards"></div>
+      <div id="reactive-panel" class="detail-panel" hidden tabindex="-1" aria-label="Selected reactive investigation">
+        <div class="toolbar"><h3>Investigation stages</h3><button id="reactive-dismiss" class="quiet" type="button">Dismiss investigation detail</button></div>
+        <p id="reactive-detail-status" role="status" aria-live="polite"></p>
+        <p id="reactive-detail-error" class="error" role="alert"></p>
+        <div id="reactive-detail"></div>
+      </div>
+      <details><summary>Reactive service provenance</summary><pre id="reactive-provenance"></pre></details>
+    </section>
+    {% endif %}
+    <footer>Read-only portal · No automatic page polling · Refresh retrieves status, never starts a review.<br>Times are shown in UTC. Assessments describe their pinned evidence, not live equipment condition.</footer>
+  </main>
+</body>
+</html>

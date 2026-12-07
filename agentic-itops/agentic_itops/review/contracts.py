@@ -125,7 +125,7 @@ def result_header(value):
     }
     fields(value, required, {"observed_lifecycle", "summary", "timeline", "findings",
                             "coverage", "proposal", "gate_receipt", "postmortem_draft",
-                            "knowledge_dependencies", "source_hash"})
+                            "knowledge_dependencies", "source_hash", "trusted_identity"})
     safe_overlay(value)
     require(len(canonical(value).encode("utf-8")) <= 2_000_000, "result too large")
     value = deepcopy(value)
@@ -157,7 +157,7 @@ def result_header(value):
     require(isinstance(stages, dict) and stages.keys() <= set(AGENTS), "unknown agent stage")
     for stage in stages.values():
         fields(stage, {"status"}, {"output", "error", "evidence_refs", "invocation_id",
-                                  "agent_version", "tool_calls", "triggered"})
+                                  "agent_version", "tool_calls", "triggered", "identity_sha256"})
         require(isinstance(stage["status"], str)
                 and stage["status"] in PROCESSING | {"not-triggered", "pending"}, "invalid stage status")
         if "triggered" in stage:
@@ -194,7 +194,54 @@ def result_header(value):
     for key in ("timeline", "findings"):
         if key in value:
             require(isinstance(value[key], list), f"{key} must be a list")
+    _result_identity(value)
     return json.loads(canonical(value))
+
+
+def _result_identity(value):
+    from ..portfolio_schemas import (
+        CONTRACT_VERSION, LEGACY_CONTRACT_VERSION, PortfolioError, validate_stage_output,
+    )
+    version = value["versions"].get("output_contract_version", LEGACY_CONTRACT_VERSION)
+    require(version in (LEGACY_CONTRACT_VERSION, CONTRACT_VERSION), "unsupported result output contract")
+    if version == LEGACY_CONTRACT_VERSION:
+        require(value["schema_version"] != "2" and "trusted_identity" not in value,
+                "legacy results cannot claim a v2 identity envelope")
+        require(all("identity_sha256" not in stage for stage in value["stage_results"].values()),
+                "legacy stages cannot claim v2 identity binding")
+        return
+    require(value["schema_version"] == "2", "v2 analytical results require result schema 2")
+    identity = value.get("trusted_identity")
+    fields(identity, {"schema_version", "contract_version", "authority", "workflow_id",
+                      "incident_id", "incident_fingerprint", "candidate_evidence"})
+    require(identity["schema_version"] == "1" and identity["contract_version"] == version
+            and identity["authority"] == "immutable_candidate", "invalid trusted identity authority")
+    require(identity["workflow_id"] == value["workflow_id"]
+            and identity["incident_id"] == value["incident_id"], "result identity scope mismatch")
+    identifier(identity["incident_fingerprint"], "incident_fingerprint")
+    reference = identity["candidate_evidence"]
+    fields(reference, {"key", "sha256", "byte_length"})
+    require(isinstance(reference["sha256"], str)
+            and re.fullmatch(r"[a-f0-9]{64}", reference["sha256"]), "candidate evidence digest required")
+    require(reference["key"] == f"evidence/{reference['sha256']}.json",
+            "content-addressed candidate evidence key required")
+    require(type(reference["byte_length"]) is int and reference["byte_length"] > 0,
+            "candidate evidence length required")
+    require(reference == value.get("coverage", {}).get("candidate_evidence"),
+            "identity must bind the result's exact candidate evidence")
+    for name, stage in value["stage_results"].items():
+        if "output" not in stage:
+            require("identity_sha256" not in stage, "unvalidated stage cannot claim identity binding")
+            continue
+        require(stage.get("identity_sha256") == digest(identity), "stage identity binding mismatch")
+        try:
+            validated = validate_stage_output(
+                name, stage["output"], contract_version=version,
+                known_citations={ref["evidence_id"] for ref in value["evidence_refs"]})
+        except PortfolioError as exc:
+            raise ReviewError("invalid v2 analytical stage payload") from exc
+        require(stage["status"] == ("completed" if validated.status == "completed" else "incomplete"),
+                "stage status differs from its validated analytical payload")
 
 
 def work_payload(value, max_window_seconds=86400 * 31):

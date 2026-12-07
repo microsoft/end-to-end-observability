@@ -20,7 +20,7 @@ def _attach_controls(html: str, surface: str | None = None) -> str:
     intervention = """
   <div class="v2-actions">
     <label>Anomaly <select id="v2-scenario" aria-label="Anomaly scenario"></select></label>
-    <label>Anomaly minutes <input id="v2-anomaly-duration" type="number" min="1" max="15" value="5"></label>
+    <label>Anomaly minutes <input id="v2-anomaly-duration" type="number" min="1" max="15" value="15"></label>
     <button type="button" data-v2-action="inject" disabled>Inject anomaly</button>
     <button type="button" data-v2-action="recover" disabled>Recover normal</button>
   </div>
@@ -36,7 +36,7 @@ def _attach_controls(html: str, surface: str | None = None) -> str:
 <aside id="v2-controls" data-surface="{escape(surface or '')}" aria-label="V2 demo session and log delivery">
   <div class="v2-heading"><strong>V2 - Bounded demo replay</strong><a href="/">All V2 domains</a></div>
   <p>Prepare once for all selected portals. Normal logs warm up for 10 minutes,
-  then continue during the demo. The two-hour maximum includes warm-up.</p>
+  then continue during the demo. Sessions default to two hours (maximum 24 hours), including warm-up.</p>
   <details id="v2-selection"><summary>Participating portals</summary>
     <fieldset class="v2-surfaces"><legend>Choose before preparing the session</legend>{choices}</fieldset>
   </details>

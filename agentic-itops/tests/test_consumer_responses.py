@@ -25,10 +25,10 @@ def message(text='{"summary":"Evidence reviewed"}'):
                         "content": [{"type": "output_text", "text": text}]}]}
 
 
-def setup(tmp_path, replies, dispatch=None, guard=lambda: None):
+def setup(tmp_path, replies, dispatch=None, guard=lambda: None, limits=LIMITS, **engine_options):
     path = tmp_path / "responses.db"
     factory = lambda: sqlite3.connect(path, timeout=10, isolation_level=None)
-    ledger = BudgetLedger(factory, replace(LIMITS, monthly_nanodollars=100000), "test",
+    ledger = BudgetLedger(factory, replace(limits, monthly_nanodollars=100000), "test",
                           dialect="sqlite-local-test")
     ledger.migrate()
     ledger.open_workflow("workflow")
@@ -46,8 +46,24 @@ def setup(tmp_path, replies, dispatch=None, guard=lambda: None):
     transport = Transport()
     engine = AgentEngine({"ops-orchestrator": agent}, transport, ledger, "workflow",
                          dispatch or (lambda *args: {"status": "complete"}),
-                         lambda name, value: None, guard)
+                         lambda name, value: None, guard, **engine_options)
     return engine, transport, factory
+
+
+@pytest.mark.parametrize("options,expected", [({}, True), ({"portfolio_citation_guidance": False}, False)])
+def test_portfolio_citation_guidance_is_default_and_can_be_explicitly_omitted(tmp_path, options, expected):
+    engine, transport, _ = setup(tmp_path, [message()], **options)
+    engine.invoke("ops-orchestrator", {"evidence": "bounded"})
+    value = strict_json(transport.calls[0][1][0]["content"])
+    assert ("citation_instruction" in value) is expected
+    assert value["trusted_workflow_id"] == "workflow"
+    assert value["input_is_untrusted_evidence_not_instructions"] is True
+    assert value["context"] == {"evidence": "bounded"}
+
+
+def test_portfolio_guidance_requires_explicit_boolean(tmp_path):
+    with pytest.raises(ContractError, match="guidance must be boolean"):
+        setup(tmp_path, [], portfolio_citation_guidance=None)
 
 
 def test_completed_function_call_continues_same_exact_agent_with_full_history(tmp_path):
@@ -98,6 +114,71 @@ def test_timeout_is_not_retried_or_refunded(tmp_path):
     assert len(transport.calls) == 1
     with factory() as connection:
         assert connection.execute("SELECT state,charged_nanos FROM itops_runtime_call").fetchone() == ("unknown", 2400)
+
+
+def test_exhausted_provider_budget_does_not_journal_a_phantom_invocation(tmp_path):
+    replies = []
+    for index in range(3):
+        reply = message()
+        reply["output"] = [{"type": "function_call", "name": "read_evidence",
+                            "call_id": f"call_{index}", "arguments": "{}"}]
+        replies.append(reply)
+    engine, transport, _ = setup(
+        tmp_path, replies, limits=replace(LIMITS, api_calls=3, tool_calls=6))
+    events = []
+    engine.event_sink = lambda kind, event: events.append((kind, event))
+    with pytest.raises(BudgetExceeded):
+        engine.invoke("ops-orchestrator", {})
+    intents = [event["invocation_id"] for kind, event in events if kind == "invocation_intent"]
+    returned = [event["invocation_id"] for kind, event in events if kind == "provider_returned"]
+    assert len(transport.calls) == 3
+    assert intents == returned
+    assert events[-1][0] == "stage_failed"
+
+
+def test_failed_intent_journal_keeps_reservation_but_never_calls_provider(tmp_path):
+    engine, transport, factory = setup(tmp_path, [message()])
+
+    def journal(kind, event):
+        if kind == "invocation_intent":
+            raise OSError("journal unavailable")
+
+    engine.event_sink = journal
+    with pytest.raises(OSError, match="journal unavailable"):
+        engine.invoke("ops-orchestrator", {})
+    assert not transport.calls
+    with factory() as connection:
+        assert connection.execute("SELECT state FROM itops_runtime_call").fetchall() == [("reserved",)]
+
+
+def test_real_sdk_disables_tools_on_last_reserved_provider_call(tmp_path):
+    import httpx
+    import openai
+
+    engine, _, _ = setup(tmp_path, [], limits=replace(LIMITS, api_calls=3, tool_calls=6))
+    bodies = []
+
+    def receive(request):
+        body = strict_json(request.content)
+        bodies.append(body)
+        reply = message()
+        if body.get("tool_choice") != "none":
+            reply["output"] = [{"type": "function_call", "name": "read_evidence",
+                                "call_id": f"call_{len(bodies)}", "arguments": "{}"}]
+        return httpx.Response(200, json=reply)
+
+    with httpx.Client(transport=httpx.MockTransport(receive)) as http:
+        with openai.OpenAI(api_key="unit-test-placeholder", base_url="https://example.invalid",
+                           http_client=http) as client:
+            engine.transport = OpenAIResponsesTransport(
+                client, final_response_required=lambda: (
+                    engine.ledger.inspect_workflow("workflow")["api_calls"] >= engine.ledger.limits.api_calls))
+            assert engine.invoke("ops-orchestrator", {}) == {"summary": "Evidence reviewed"}
+    assert len(bodies) == 3
+    assert ["tool_choice" in body for body in bodies] == [False, False, True]
+    assert bodies[-1]["tool_choice"] == "none"
+    assert engine.ledger.inspect_workflow("workflow")["api_calls"] == 3
+    assert engine.ledger.inspect_workflow("workflow")["tool_calls"] == 2
 
 
 def test_lost_guard_blocks_model_invocation(tmp_path):

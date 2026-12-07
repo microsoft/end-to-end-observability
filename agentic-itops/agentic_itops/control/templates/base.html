@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Control Center{% endblock %} · Agentic ITOps</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='cc.css') }}">
+</head>
+<body>
+<div class="shell">
+  <nav class="topbar">
+    <a class="brand" href="{{ url_for('overview') }}"><span class="logo">AI</span>Agentic<b>ITOps</b></a>
+    <div class="tabs">
+      <a href="{{ url_for('overview') }}" class="{{ 'on' if nav == 'overview' }}">Dashboard</a>
+      <a href="{{ url_for('agents') }}" class="{{ 'on' if nav == 'agents' }}">Agents</a>
+      <a href="{{ url_for('conversations') }}" class="{{ 'on' if nav == 'conversations' }}">Conversations</a>
+      <a href="{{ url_for('board') }}" class="{{ 'on' if nav in ('board', 'ticket') }}">Tickets</a>
+      <a href="{{ url_for('monitor_page') }}" class="{{ 'on' if nav == 'monitor_page' }}">Monitor</a>
+    </div>
+    <div class="right">
+      {% if review_origin %}<a class="ghost" href="{{ review_origin }}/" target="_blank" rel="noopener">Review portal ↗</a>{% endif %}
+      <span class="chip synth">Synthetic</span>
+      <span class="online"><i></i>{{ g.principal.oid[:8] }}</span>
+    </div>
+  </nav>
+  <main>{% block body %}{% endblock %}</main>
+  <footer>Pump/compressor: synthetic data. Zava Learning: real non-production data, read-only (execution_allowed=false). Agents propose; humans decide. Nothing on this page executes commands.</footer>
+</div>
+<script src="{{ url_for('static', filename='cc.js') }}"></script>
+</body>
+</html>

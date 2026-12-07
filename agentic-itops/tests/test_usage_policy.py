@@ -445,5 +445,7 @@ def test_complete_chat_portfolio_exceeds_tiny_caps_only_when_authorized(tmp_path
     assert total["call_states"] == {"settled": len(transport.calls)}
     assert result["versions"]["budget_policy_sha256"] == limits.sha256
     assert result["execution_allowed"] is False
-    assert all(tokens == 8192 and 0 < seconds <= 60 for tokens, seconds in seen)
+    from agentic_itops.consumer.responses import PROVIDER_CALL_SECONDS
+    assert all(tokens == 8192 and 0 < seconds <= min(PROVIDER_CALL_SECONDS, limits.deadline_seconds - 1)
+               for tokens, seconds in seen)
     assert all(transport.citation_scopes)

@@ -7,6 +7,30 @@ param phase string
 param bootstrapAuthorized bool
 param reviewApplicationClientId string
 param serviceApplicationClientId string
+param logBridgeEnabled bool = false
+param logBridgeFoundryClientId string = ''
+param watchEnabled bool = false
+param watchUiEnabled bool = false
+param watchConfiguration object = {}
+param watchViewerObjectIds array = []
+param watchAnalysisEnabled bool = false
+param watchAnalysisUiEnabled bool = false
+param watchAnalysisToolsEnabled bool = false
+param watchAnalysisConfiguration object = {}
+param watchAgentEnabled bool = false
+param watchAgentUiEnabled bool = false
+param watchAgentConfiguration object = {}
+param watchAgentBuildSha256 string = ''
+param watchCompressorAnalysisConfiguration object = {}
+param watchCompressorAnalysisEnabled bool = false
+param watchCompressorAgentEnabled bool = false
+param watchCompressorAgentConfiguration object = {}
+param watchCompressorAgentBuildSha256 string = ''
+param watchCompressorAgentExpiresAt string = ''
+param watchRecipeEnabled bool = false
+param watchRecipeUiEnabled bool = false
+param watchRecipePlanSha256 string = ''
+param watchRecipeBuildSha256 string = ''
 param embeddingBudgetScope string
 param serviceCallerObjectIds array
 param workerSettings object
@@ -245,6 +269,25 @@ module review 'br/public:avm/res/web/site:0.15.1' = {
       ITOPS_EVIDENCE_BLOB_ENDPOINT: 'https://${evidenceName}.blob.core.windows.net'
       ITOPS_EVIDENCE_CONTAINER: 'evidence'
       ITOPS_PROJECTION_AUDIENCE: serviceApplicationClientId
+      ITOPS_LOG_BRIDGE_ENABLED: string(logBridgeEnabled)
+      ITOPS_WATCH_UI_ENABLED: string(watchUiEnabled)
+      ITOPS_WATCH_VIEWERS_JSON: string(watchViewerObjectIds)
+      ITOPS_RUNTIME_CONFIG_PATH: '.runtime/runtime.json'
+      ITOPS_PROJECT_ENDPOINT: 'https://${aiName}.services.ai.azure.com/api/projects/${name}-project'
+      ITOPS_WATCH_CONFIG_JSON: string(watchConfiguration)
+      ITOPS_WATCH_ANALYSIS_CONFIG_JSON: string(watchAnalysisConfiguration)
+      ITOPS_WATCH_AGENT_CONFIG_JSON: string(watchAgentConfiguration)
+      ITOPS_WATCH_COMPRESSOR_ANALYSIS_CONFIG_JSON: string(watchCompressorAnalysisConfiguration)
+      ITOPS_WATCH_COMPRESSOR_AGENT_CONFIG_JSON: string(watchCompressorAgentConfiguration)
+      ITOPS_WATCH_ANALYSIS_UI_ENABLED: string(watchAnalysisUiEnabled)
+      ITOPS_WATCH_AGENT_UI_ENABLED: string(watchAgentUiEnabled)
+      ITOPS_WATCH_RECIPE_UI_ENABLED: string(watchRecipeUiEnabled)
+      ITOPS_WATCH_ANALYSIS_TOOLS_ENABLED: string(watchAnalysisToolsEnabled)
+      ITOPS_LOG_BRIDGE_CALLERS_JSON: string(logBridgeEnabled || watchAnalysisToolsEnabled ? [{
+        oid: ai.identity.principalId
+        client_id: logBridgeFoundryClientId
+        roles: ['Logs.Read']
+      }] : [])
       ITOPS_PROJECTION_CALLERS_JSON: string([{
         oid: identities[1].outputs.principalId
         client_id: identities[1].outputs.clientId
@@ -274,10 +317,10 @@ module review 'br/public:avm/res/web/site:0.15.1' = {
           }
           validation: {
             defaultAuthorizationPolicy: {
-              allowedApplications: [
+              allowedApplications: concat([
                 reviewApplicationClientId
                 identities[1].outputs.clientId
-              ]
+              ], logBridgeEnabled || watchAnalysisToolsEnabled ? [logBridgeFoundryClientId] : [])
             }
             allowedAudiences: [
               reviewApplicationClientId
@@ -367,6 +410,27 @@ module functionApps './service-function.bicep' = [for (service, i) in functions:
       ITOPS_PROJECTION_AUDIENCE: serviceApplicationClientId
       ITOPS_PROJECTION_TOKEN_SCOPE: 'api://${serviceApplicationClientId}/.default'
       ITOPS_RUNTIME_CONFIG_PATH: '.runtime/runtime.json'
+      ITOPS_LOG_BRIDGE_ENABLED: string(service == 'worker' && logBridgeEnabled)
+      ITOPS_WATCH_ENABLED: string(service == 'worker' && watchEnabled)
+      ITOPS_WATCH_CONFIG_JSON: string(service == 'worker' ? watchConfiguration : {})
+      'AzureWebJobs.watch_observe.Disabled': string(service != 'worker' || !watchEnabled)
+      ITOPS_WATCH_ANALYSIS_ENABLED: string(service == 'worker' && watchAnalysisEnabled)
+      ITOPS_WATCH_ANALYSIS_CONFIG_JSON: string(service == 'worker' ? watchAnalysisConfiguration : {})
+      ITOPS_WATCH_COMPRESSOR_ANALYSIS_ENABLED: string(service == 'worker' && watchCompressorAnalysisEnabled)
+      ITOPS_WATCH_COMPRESSOR_ANALYSIS_CONFIG_JSON: string(service == 'worker' ? watchCompressorAnalysisConfiguration : {})
+      'AzureWebJobs.watch_analyze.Disabled': string(service != 'worker' || !(watchAnalysisEnabled || watchCompressorAnalysisEnabled))
+      ITOPS_WATCH_AGENT_ENABLED: string(service == 'worker' && watchAgentEnabled)
+      ITOPS_WATCH_AGENT_CONFIG_JSON: string(service == 'worker' ? watchAgentConfiguration : {})
+      ITOPS_WATCH_AGENT_BUILD_SHA256: service == 'worker' ? watchAgentBuildSha256 : ''
+      ITOPS_WATCH_COMPRESSOR_AGENT_ENABLED: string(service == 'worker' && watchCompressorAgentEnabled)
+      ITOPS_WATCH_COMPRESSOR_AGENT_CONFIG_JSON: string(service == 'worker' ? watchCompressorAgentConfiguration : {})
+      ITOPS_WATCH_COMPRESSOR_AGENT_BUILD_SHA256: service == 'worker' ? watchCompressorAgentBuildSha256 : ''
+      ITOPS_WATCH_COMPRESSOR_AGENT_EXPIRES_AT: service == 'worker' ? watchCompressorAgentExpiresAt : ''
+      'AzureWebJobs.watch_assess.Disabled': string(service != 'worker' || !(watchAgentEnabled || watchCompressorAgentEnabled))
+      ITOPS_WATCH_RECIPE_ENABLED: string(service == 'worker' && watchRecipeEnabled)
+      ITOPS_WATCH_RECIPE_PLAN_SHA256: service == 'worker' ? watchRecipePlanSha256 : ''
+      ITOPS_WATCH_RECIPE_BUILD_SHA256: service == 'worker' ? watchRecipeBuildSha256 : ''
+      'AzureWebJobs.watch_recipe_evaluate.Disabled': string(service != 'worker' || !watchRecipeEnabled)
       ITOPS_BINDINGS_PATH: '.runtime/bindings.json'
       ITOPS_REGISTRATION_PLAN_PATH: '.runtime/registration-plan.json'
       ITOPS_REGISTRATION_RECEIPT_PATH: '.runtime/registration-receipt.json'

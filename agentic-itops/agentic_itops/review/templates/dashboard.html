@@ -95,6 +95,7 @@ html[data-theme="dark"] {
     <a href="#inbox">01 Inbox &amp; jobs</a><a href="#incident">02 Incident &amp; evidence</a>
     <a href="#proposal">03 Proposal &amp; gate</a><a href="#learning">04 Drafts &amp; learning</a>
     <a href="#hygiene">05 Hygiene</a>
+    {% if config.WATCH_UI_ENABLED %}<a href="/watch">Continuous watch</a>{% endif %}
   </nav>
   <main id="main">
     <section id="inbox" aria-labelledby="inbox-title">
@@ -132,6 +133,14 @@ html[data-theme="dark"] {
           <label>Lookup root context (optional)<input name="root_job_id" pattern="[a-f0-9]{64}" maxlength="64"></label><button type="submit">Check job status</button>
           </form><p class="muted">Queued does not mean analyzed. Failed and incomplete work is not a normal finding.</p>
           <p class="muted">For internally generated child jobs, supply the original authorized root job ID. The server verifies immutable SQL lineage; this field cannot grant a new source scope.</p>
+          {% if stage_diagnostics_available and 'Operator' in roles %}
+          <form class="lookup-form" data-kind="job-stages">
+            <label>Stage journal workflow ID<input name="id" required pattern="[a-f0-9]{64}" maxlength="64"></label>
+            <label>Stage root context (optional)<input name="root_job_id" pattern="[a-f0-9]{64}" maxlength="64"></label>
+            <button type="submit">Inspect retained stages — read only</button>
+            <p class="warning">Failed / Incomplete: validated stages are partial outcomes, not a successful or accepted analysis. This view never enables acceptance, retries, publication or execution. Raw model output and error messages are not displayed.</p>
+          </form>
+          {% endif %}
           {% if advance_available and 'Operator' in roles %}
           <form class="lookup-form" data-kind="job-budgets">
             <label>Model workflow job ID<input name="id" required pattern="[a-f0-9]{64}" maxlength="64"></label>

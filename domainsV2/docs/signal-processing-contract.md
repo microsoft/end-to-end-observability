@@ -187,7 +187,8 @@ The consumer still owns:
 5. Run/surface isolation, baseline readiness, and firing/recovery lifecycle.
    Neither empty query results nor a stopped session prove physical recovery.
 
-V2 samples at most ten fixed record identities per surface every 60 seconds,
+V2 samples at most ten fixed record identities per surface every 60 seconds
+(fourteen only for Midstream's [new standalone compressor source](midstream-compressor.md)),
 with a ten-minute normal warm-up. The original session deadline is at most two
 hours, including warm-up; manual Stop can end generation earlier. Normal
 observations continue between interventions. An abnormal intervention changes

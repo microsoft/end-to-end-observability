@@ -1,0 +1,264 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg aria-labelledby="diagram-title diagram-description" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1440" width="1800" height="1440" role="img">
+  <title id="diagram-title">Azure AI landing zone for end-to-end observability</title>
+  <desc id="diagram-description">Shared Azure landing zone governance, a real Azure SRE Agent investigation with a gated private Monitor specialist, and a separate Domains V2 Watch and review path.</desc>
+  <rect x="0" y="0" width="1800" height="1440" fill="#ffffff" />
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0078D4" />
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#5C2D91" />
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#107C10" />
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#A83D00" />
+    </marker>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#495057" />
+    </marker>
+  </defs>
+  <rect stroke-width="2" id="platform" x="40" y="132" width="1720" height="192" fill="none" stroke="#495057" rx="12" />
+  <rect stroke-width="2" id="real" x="40" y="349" width="1720" height="537" fill="none" stroke="#0078D4" rx="12" />
+  <rect stroke-width="2" id="synthetic" x="40" y="912" width="1720" height="466" fill="none" stroke="#5C2D91" rx="12" />
+  <rect stroke-width="2" id="tenant" x="68" y="193" width="370" height="102" fill="#F3F2F1" stroke="#495057" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="tenant-text" x="253.0" y="238.815">
+    <tspan x="253.0" dy="0">Tenant governance</tspan>
+    <tspan x="253.0" dy="21.25">Management groups, Entra, PIM, Policy</tspan>
+  </text>
+  <rect stroke-width="2" id="network" x="492" y="193" width="370" height="102" fill="#F3F2F1" stroke="#495057" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="network-text" x="677.0" y="238.815">
+    <tspan x="677.0" dy="0">Shared network and audit</tspan>
+    <tspan x="677.0" dy="21.25">Hub firewall, DNS, AMPLS, central logs</tspan>
+  </text>
+  <rect stroke-width="2" id="agent-lz" x="916" y="193" width="370" height="102" fill="#F3F2F1" stroke="#495057" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="agent-lz-text" x="1101.0" y="238.815">
+    <tspan x="1101.0" dy="0">Agent Landing Zone reference</tspan>
+    <tspan x="1101.0" dy="21.25">Private Foundry; Blob, Cosmos DB, Search</tspan>
+  </text>
+  <rect stroke-width="2" id="governance" x="1340" y="193" width="370" height="102" fill="#F3F2F1" stroke="#495057" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="governance-text" x="1525.0" y="238.815">
+    <tspan x="1525.0" dy="0">AI governance and delivery</tspan>
+    <tspan x="1525.0" dy="21.25">Pinned releases, evaluations, optional APIM</tspan>
+  </text>
+  <rect stroke-width="2" id="workload" x="68" y="448" width="270" height="116" fill="#CFE4FA" stroke="#0078D4" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="workload-text" x="203.0" y="500.815">
+    <tspan x="203.0" dy="0">Azure workloads</tspan>
+    <tspan x="203.0" dy="21.25">AMA, diagnostics, App Insights</tspan>
+  </text>
+  <rect stroke-width="2" id="monitor" x="410" y="448" width="270" height="116" fill="#CFE4FA" stroke="#0078D4" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="monitor-text" x="545.0" y="500.815">
+    <tspan x="545.0" dy="0">Azure Monitor</tspan>
+    <tspan x="545.0" dy="21.25">One rule: AMBA or app-owned</tspan>
+  </text>
+  <rect stroke-width="2" id="sre" x="752" y="448" width="270" height="116" fill="#CFE4FA" stroke="#0078D4" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="sre-text" x="887.0" y="500.815">
+    <tspan x="887.0" dy="0">Azure SRE Agent</tspan>
+    <tspan x="887.0" dy="21.25">Review | native investigation</tspan>
+  </text>
+  <rect stroke-width="2" id="facade" x="1094" y="448" width="270" height="116" fill="#FFF4CE" stroke="#A83D00" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="facade-text" x="1229.0" y="500.815">
+    <tspan x="1229.0" dy="0">Private ACA facade</tspan>
+    <tspan x="1229.0" dy="21.25">Monitor.Investigate</tspan>
+  </text>
+  <rect stroke-width="2" id="foundry" x="1436" y="448" width="270" height="116" fill="#CFE4FA" stroke="#0078D4" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="foundry-text" x="1571.0" y="500.815">
+    <tspan x="1571.0" dy="0">Microsoft Foundry</tspan>
+    <tspan x="1571.0" dy="21.25">Pinned Monitor prompt agent</tspan>
+  </text>
+  <rect stroke-width="2" id="workbooks" x="68" y="665" width="270" height="116" fill="#DFF6DD" stroke="#107C10" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="workbooks-text" x="203.0" y="717.815">
+    <tspan x="203.0" dy="0">Azure Workbooks</tspan>
+    <tspan x="203.0" dy="21.25">10 tenant + discovery-linked</tspan>
+  </text>
+  <rect stroke-width="2" id="azure-api" x="410" y="665" width="270" height="116" fill="#CFE4FA" stroke="#0078D4" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="middle" id="azure-api-text" x="545.0" y="709.05">
+    <tspan x="545.0" dy="0">Real Azure data APIs</tspan>
+    <tspan x="545.0" dy="18.75">ARG, metrics, Activity Log</tspan>
+    <tspan x="545.0" dy="18.75">Log Analytics + App Insights</tspan>
+  </text>
+  <rect stroke-width="2" id="sre-portal" x="752" y="665" width="270" height="116" fill="#DFF6DD" stroke="#107C10" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="sre-portal-text" x="887.0" y="717.815">
+    <tspan x="887.0" dy="0">Operator / SRE portal</tspan>
+    <tspan x="887.0" dy="21.25">One thread; evidence + gaps</tspan>
+  </text>
+  <rect stroke-width="2" id="mcp" x="1094" y="665" width="270" height="116" fill="#CFE4FA" stroke="#0078D4" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="mcp-text" x="1229.0" y="717.815">
+    <tspan x="1229.0" dy="0">Private ACA /tools/mcp</tspan>
+    <tspan x="1229.0" dy="21.25">Validate caller, scope, citations</tspan>
+  </text>
+  <rect stroke-width="2" id="receipt" x="1436" y="665" width="270" height="116" fill="#DFF6DD" stroke="#107C10" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="16" font-weight="400" text-anchor="middle" id="receipt-text" x="1571.0" y="718.12">
+    <tspan x="1571.0" dy="0">Evidence receipt</tspan>
+    <tspan x="1571.0" dy="20.0">Case, request, sources + versions</tspan>
+  </text>
+  <rect stroke-width="2" id="producer" x="68" y="1005" width="270" height="116" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="middle" id="producer-text" x="203.0" y="1049.05">
+    <tspan x="203.0" dy="0">Domains V2 App Service</tspan>
+    <tspan x="203.0" dy="18.75">Five monitoring + four inventory</tspan>
+    <tspan x="203.0" dy="18.75">Replay state: Azure Blob</tspan>
+  </text>
+  <rect stroke-width="2" id="source" x="410" y="1005" width="270" height="116" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="middle" id="source-text" x="545.0" y="1049.05">
+    <tspan x="545.0" dy="0">Synthetic Log Analytics</tspan>
+    <tspan x="545.0" dy="18.75">DCR to EnergyObservations_CL</tspan>
+    <tspan x="545.0" dy="18.75">Separate operator audit</tspan>
+  </text>
+  <rect stroke-width="2" id="worker" x="752" y="1005" width="270" height="116" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="worker-text" x="887.0" y="1057.815">
+    <tspan x="887.0" dy="0">Private ITOps worker</tspan>
+    <tspan x="887.0" dy="21.25">Overlap, dedupe, checkpoints</tspan>
+  </text>
+  <rect stroke-width="2" id="watch" x="1094" y="1005" width="270" height="116" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="middle" id="watch-text" x="1229.0" y="1049.05">
+    <tspan x="1229.0" dy="0">Watch analysis and AI</tspan>
+    <tspan x="1229.0" dy="18.75">Pump and compressor scopes</tspan>
+    <tspan x="1229.0" dy="18.75">Snapshot + revision + pack</tspan>
+  </text>
+  <rect stroke-width="2" id="review" x="1436" y="1005" width="270" height="116" fill="#DFF6DD" stroke="#107C10" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="review-text" x="1571.0" y="1057.815">
+    <tspan x="1571.0" dy="0">Entra review portal</tspan>
+    <tspan x="1571.0" dy="21.25">Human-owned case lifecycle</tspan>
+  </text>
+  <rect stroke-width="2" id="audit" x="68" y="1210" width="270" height="112" fill="#F3F2F1" stroke="#495057" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="audit-text" x="203.0" y="1260.815">
+    <tspan x="203.0" dy="0">Injection audit isolation</tspan>
+    <tspan x="203.0" dy="21.25">Operator-only table access</tspan>
+  </text>
+  <rect stroke-width="2" id="qa" x="410" y="1210" width="270" height="112" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="qa-text" x="545.0" y="1260.815">
+    <tspan x="545.0" dy="0">Foundry OpenAPI Q&amp;A</tspan>
+    <tspan x="545.0" dy="21.25">Parent account identity</tspan>
+  </text>
+  <rect stroke-width="2" id="gateway" x="752" y="1210" width="270" height="112" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="middle" id="gateway-text" x="887.0" y="1260.815">
+    <tspan x="887.0" dy="0">Review API gateway</tspan>
+    <tspan x="887.0" dy="21.25">Logs.Read; exact caller</tspan>
+  </text>
+  <rect stroke-width="2" id="portfolio" x="1094" y="1210" width="270" height="112" fill="#E8DAEF" stroke="#5C2D91" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="16" font-weight="400" text-anchor="middle" id="portfolio-text" x="1229.0" y="1261.12">
+    <tspan x="1229.0" dy="0">Reactive portfolio + knowledge</tspan>
+    <tspan x="1229.0" dy="20.0">Paid / publish gates independent</tspan>
+  </text>
+  <rect stroke-width="2" id="outputs" x="1436" y="1210" width="270" height="112" fill="#DFF6DD" stroke="#107C10" rx="12" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="16" font-weight="400" text-anchor="middle" id="outputs-text" x="1571.0" y="1261.12">
+    <tspan x="1571.0" dy="0">Cases, outputs and tickets</tspan>
+    <tspan x="1571.0" dy="20.0">SQL + Blob state; sends off</tspan>
+  </text>
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="telemetry" fill="none" stroke="#0078D4" points="338,509 410,509" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="alert" fill="none" stroke="#0078D4" points="680,509 752,509" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-orange)" stroke-dasharray="6 5" id="private-gate" fill="none" stroke="#A83D00" points="1022,509 1094,509" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-green)" id="enrichment-return" fill="none" stroke="#107C10" points="1094,537 1022,537" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="invocation" fill="none" stroke="#0078D4" points="1364,509 1436,509" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="native-read" fill="none" stroke="#0078D4" points="814,564 814,615 539,615 539,665" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="thread" fill="none" stroke="#0078D4" points="956,564 956,665" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="callback" fill="none" stroke="#0078D4" points="1590,564 1590,623 1258,623 1258,665" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="dashboard-read" fill="none" stroke="#0078D4" points="410,726 338,726" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="write-receipt" fill="none" stroke="#0078D4" points="1364,726 1436,726" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-blue)" id="runtime-read" fill="none" stroke="#0078D4" points="1170,781 1170,818 478,818 478,781" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="upload" fill="none" stroke="#5C2D91" points="338,1063 410,1063" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="observation" fill="none" stroke="#5C2D91" points="680,1063 752,1063" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="dedupe" fill="none" stroke="#5C2D91" points="1022,1063 1094,1063" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="revisions" fill="none" stroke="#5C2D91" points="1364,1063 1436,1063" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-gray)" id="audit-only" fill="none" stroke="#495057" points="452,1121 452,1172 207,1172 207,1210" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="ask" fill="none" stroke="#5C2D91" points="680,1268 752,1268" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="worker-call" fill="none" stroke="#5C2D91" points="878,1210 878,1121" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="fresh-material" fill="none" stroke="#5C2D91" points="1157,1121 1157,1210" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="projection" fill="none" stroke="#5C2D91" points="1302,1210 1302,1165 1503,1165 1503,1121" />
+  <polyline stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow-purple)" id="review-output" fill="none" stroke="#5C2D91" points="1563,1121 1563,1210" />
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="36" font-weight="700" text-anchor="start" id="title" x="40" y="62">
+    <tspan x="40" dy="0">Azure AI landing zone for end-to-end observability</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="19" font-weight="400" text-anchor="start" id="subtitle" x="40" y="101">
+    <tspan x="40" dy="0">Proposed target design | One native incident route, a gated specialist, and separate synthetic evidence</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="23" font-weight="700" text-anchor="start" id="platform-heading" x="68" y="173">
+    <tspan x="68" dy="0">Platform landing zone | Shared controls and AI workload reference pattern</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="23" font-weight="700" text-anchor="start" id="real-heading" x="68" y="390">
+    <tspan x="68" dy="0">A. Real Azure | Incident investigation in Review mode</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="start" id="real-subtitle" x="68" y="420">
+    <tspan x="68" dy="0">Start with one non-production app, one alert rule and one owned SRE Agent thread. The private specialist is incremental.</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="telemetry-caption" x="374.0" y="497">
+    <tspan x="374.0" dy="0">telemetry</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="alert-caption" x="716.0" y="497">
+    <tspan x="716.0" dy="0">alert ID</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="gate-caption" x="1058.0" y="497">
+    <tspan x="1058.0" dy="0">G3 gate</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="enrichment-caption" x="1058.0" y="557">
+    <tspan x="1058.0" dy="0">summary</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="invocation-caption" x="1400.0" y="497">
+    <tspan x="1400.0" dy="0">facade MI</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="native-read-caption" x="553" y="603">
+    <tspan x="553" dy="0">Native scoped Azure reads</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="thread-caption" x="969" y="614">
+    <tspan x="969" dy="0">Review</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="callback-caption" x="1281" y="612">
+    <tspan x="1281" dy="0">Distinct Foundry agent identity</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="dashboard-caption" x="374.0" y="713">
+    <tspan x="374.0" dy="0">views</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="receipt-caption" x="1400.0" y="713">
+    <tspan x="1400.0" dy="0">IDs/hash</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="middle" id="runtime-caption" x="846.0" y="807">
+    <tspan x="846.0" dy="0">Monitor runtime MI: allowlisted Azure reads</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="16" font-weight="400" text-anchor="start" id="real-note" x="68" y="861">
+    <tspan x="68" dy="0">G3: Prove SRE runtime egress and auth. Return a bounded summary to the same thread. If the private hop fails, keep native Review; no public fallback.</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="23" font-weight="700" text-anchor="start" id="synthetic-heading" x="68" y="952">
+    <tspan x="68" dy="0">B. Domains V2 | Separate workspace, accounts and case namespace</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="start" id="synthetic-subtitle" x="68" y="982">
+    <tspan x="68" dy="0">Preserve all nine producer surfaces. Midstream pump and compressor are the first automated analytical scopes. Operational use is prohibited.</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="upload-caption" x="374.0" y="1051">
+    <tspan x="374.0" dy="0">DCR MI</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="observation-caption" x="716.0" y="1051">
+    <tspan x="716.0" dy="0">rows</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="dedupe-caption" x="1058.0" y="1051">
+    <tspan x="1058.0" dy="0">dedupe</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="revision-caption" x="1400.0" y="1051">
+    <tspan x="1400.0" dy="0">revisions</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="audit-caption" x="228" y="1161">
+    <tspan x="228" dy="0">Control events only</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="13" font-weight="400" text-anchor="middle" id="ask-caption" x="716.0" y="1254">
+    <tspan x="716.0" dy="0">OpenAPI</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="worker-caption" x="890" y="1159">
+    <tspan x="890" dy="0">Worker.Invoke</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="fresh-caption" x="1172" y="1194">
+    <tspan x="1172" dy="0">Fresh scope only</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="projection-caption" x="1318" y="1153">
+    <tspan x="1318" dy="0">Cited case projection</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="15" font-weight="400" text-anchor="start" id="review-output-caption" x="1574" y="1159">
+    <tspan x="1574" dy="0">Read-only views</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="16" font-weight="400" text-anchor="start" id="synthetic-note" x="68" y="1357">
+    <tspan x="68" dy="0">No synthetic route into real alerts or knowledge. Retained replay is evidence, not permission to investigate, notify, publish or act.</tspan>
+  </text>
+  <text font-family="Arial, Helvetica, sans-serif" fill="#000000" font-size="17" font-weight="400" text-anchor="start" id="legend" x="40" y="1416">
+    <tspan x="40" dy="0">Solid arrows: planned flows   |   Dashed arrow: proof required   |   MI: managed identity   |   ACA: Azure Container Apps</tspan>
+  </text>
+</svg>

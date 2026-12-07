@@ -315,7 +315,7 @@ class DemoTests(unittest.TestCase):
         for key in (None, "", str(uuid.uuid4()).upper(), str(uuid.uuid4()).replace("-", "")):
             with self.assertRaises(ValueError):
                 self.runtime.session_command("prepare", key=key)
-        for duration in (True, 0, 599, 7201, 900.5, "7200"):
+        for duration in (True, 0, 599, 86401, 900.5, "7200"):
             with self.assertRaises(ValueError):
                 self.session(duration_seconds=duration)
         for surfaces in ([], ["power-grid", "power-grid"], ["invalid"], "power-grid", [None]):
@@ -337,6 +337,34 @@ class DemoTests(unittest.TestCase):
         for action in ("start", "stop", "retry_delivery", [], None):
             with self.assertRaises(ValueError):
                 self.command(action, None)
+
+    def test_prepare_accepts_24_hour_continuous_session(self):
+        result = self.session(duration_seconds=86400)
+        self.assertTrue(result["accepted"])
+
+    def test_long_session_rotates_run_every_two_hours_until_deadline(self):
+        first = self.session(duration_seconds=86400)["session_id"]
+        self.advance(7199)
+        self.runtime.cycle()
+        self.assertEqual(self.state()["session_id"], first)
+        self.advance(2)
+        self.runtime.cycle()
+        state = self.state()
+        self.assertTrue(state["running"])
+        self.assertNotEqual(state["session_id"], first)
+        self.assertEqual(state["phase"], "warming")
+        self.assertFalse(state["ready"])
+        self.advance(86400)
+        self.runtime.cycle()
+        self.assertFalse(self.state()["running"])
+
+    def test_two_hour_session_does_not_rotate(self):
+        first = self.session(duration_seconds=7200)["session_id"]
+        self.assertIsNone(self.state()["segment_until"])
+        self.advance(7201)
+        self.runtime.cycle()
+        self.assertEqual(self.state()["session_id"], first)
+        self.assertFalse(self.state()["running"])
 
     def test_unselected_surface_rejected_and_anomaly_capped_at_deadline(self):
         self.session(surfaces=["power-grid"], duration_seconds=660)
@@ -718,7 +746,7 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.store.writes, 0)
         self.session()
         self.runtime.cycle()
-        self.assertEqual(self.state()["generated_records"], 90)
+        self.assertEqual(self.state()["generated_records"], 94)
         for surface in SURFACES:
             self.assertEqual(self.runtime.snapshot(surface)["replay"]["view_state"], "last_queued")
         state = self.state()
@@ -729,13 +757,56 @@ class DemoTests(unittest.TestCase):
         for surface in SURFACES:
             scenario = replay.scenarios(surface)[0]["id"]
             self.command(scenario=scenario, surface=surface)
-        self.assertEqual(self.state()["generated_records"], 180)
+        self.assertEqual(self.state()["generated_records"], 188)
         self.advance()
         self.runtime.cycle()
-        self.assertEqual(self.state()["generated_records"], 270)
+        self.assertEqual(self.state()["generated_records"], 282)
         for surface in SURFACES:
             self.assertEqual(self.runtime.snapshot(surface)["replay"]["scenario"],
                              replay.scenarios(surface)[0]["id"])
+
+    def test_real_compressor_run_preserves_delivery_and_daily_bounds(self):
+        from energy_domains_v2 import replay
+        self.runtime = self.make_runtime(replay=replay)
+        self.assertEqual(self.runtime.daily_limit, 100 * 1024 * 1024)
+        self.assertEqual(self.runtime.pending_limit, 4 * 1024 * 1024)
+        self.session()
+        for minute in range(120):
+            self.runtime.cycle()
+            if minute == 10:
+                self.command(scenario="compressor_degradation", surface="midstream")
+            self.advance()
+        self.runtime.cycle()
+        self.runtime.cycle()
+        rows = self.observations()
+        self.assertEqual(len(rows), 11280)
+        self.assertEqual(len({row["EventId"] for row in rows}), 11280)
+        self.assertFalse(self.state()["running"])
+        self.assertFalse(self.state()["pending"])
+        self.assertLess(self.state()["daily_bytes"], self.runtime.daily_limit)
+        self.assertIsNone(self.runtime.worker_error)
+        for table, batch in self.sender.calls:
+            self.assertLessEqual(events.request_size(batch), events.MAX_BATCH_BYTES)
+        compressor = [r for r in rows if r["EntityId"] == "MS-COMP-001"]
+        self.assertEqual(len(compressor), 480)
+        self.assertTrue(any(r["Payload"]["measurement"] == "compressor_power_kw"
+                            and r["Payload"]["value"] > 1000 for r in compressor))
+        self.assertEqual(self.runtime.snapshot("midstream")["replay"]["scenario"], "normal")
+
+    def test_runtime_rejects_only_surface_specific_excess_without_state_change(self):
+        self.session()
+        for surface in SURFACES:
+            for count in (0, 15 if surface == "midstream" else 11):
+                state = self.state()
+                state["selected_surfaces"] = [surface]
+                self.store.docs[STATE_KEY] = (state, self.store.docs[STATE_KEY][1])
+                before = deepcopy(self.store.docs)
+                sample = Replay.sample(surface, deepcopy(state["models"][surface]), 0, self.now.isoformat())
+                sample["observations"] = [deepcopy(sample["observations"][0]) for _ in range(count)]
+                with patch.object(Replay, "sample", return_value=sample):
+                    with self.assertRaisesRegex(ValueError, "surface observation bound"):
+                        self.runtime._tick(self.now)
+                self.assertEqual(self.store.docs, before)
 
     def test_legacy_backlog_is_drained_without_changing_other_fields(self):
         old = {"version": 1, "surface": "power-grid", "running": True,

@@ -33,6 +33,8 @@ class ApplicationResults:
             for statement in script.split("-- batch"):
                 if statement.strip():
                     cursor.execute(statement)
+        from .stage_journal import StageJournal
+        StageJournal(self.store, None).migrate()
 
     def get(self, workflow_id):
         if not isinstance(workflow_id, str) or not re.fullmatch(r"[a-f0-9]{64}", workflow_id):

@@ -130,6 +130,9 @@ assert not app.extensions['v2_runtime'].worker_alive
         self.invoke(checkout / "scripts" / "Verify-Support.ps1")
         for relative in (
             "energy_domains_v2/replay_data/manifest.json",
+            "energy_domains_v2/authored_midstream_compressor.py",
+            "scripts/build_replay_fixtures.py",
+            "contracts/energy-observations.v1.examples.jsonl",
             "support/domains/upstream/generated/review/normal_production/part_stock_txn.jsonl",
             "support/domains/downstream/generated/review/part_stock_txn.jsonl",
         ):

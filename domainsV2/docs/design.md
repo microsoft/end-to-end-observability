@@ -8,7 +8,13 @@ claims were checked against primary sources rather than accepted as facts.
 ## Bounded demo redesign
 
 The user clarified that normal sequences may repeat and a presentation lasts
-about one hour, with manual stop or a full two-hour maximum. The initial hosted
+about one hour, with manual stop or a full two-hour maximum. (Sessions now
+default to two hours; `duration_seconds` up to 86400 supports the 24-hour
+continuous baseline used by agentic-itops reactive trials. Sessions longer than
+two hours rotate to a new run ID every `RUN_SEGMENT_SECONDS` (7200) so each run
+stays within the consuming watch's two-hour run span. The portal's anomaly
+duration defaults to 15 minutes. The 100 MB/day
+generation limit still applies.) The initial hosted
 full-fleet implementation produced queryable logs across all nine surfaces,
 but also encountered visible outbox backpressure. Increasing compute or adding
 a streaming service would solve a broader problem than the demo requires.
@@ -38,7 +44,8 @@ Partial and malformed results remain failures. See the documented
 and [query response errors](https://learn.microsoft.com/azure/azure-monitor/logs/api/response-format);
 neither provides a universal workspace-context HTTP 403 guarantee.
 
-The worker emits at most ten observations per surface per minute, batches
+The worker emits at most ten observations per surface per minute (fourteen
+only for Midstream's separately authored compressor extension), batches
 across selected surfaces, and persists compact replay state rather than full
 snapshots. Queued and ingestion-accepted views are distinguished from queryable
 data. Anomaly expiry and Stop are enforced server-side; restarts cannot extend
@@ -70,6 +77,9 @@ The monitoring adapters reuse domain-owned synthetic physics/catalogs rather
 than inventing one generic metric generator. Upstream production, midstream
 transport and downstream refining retain distinct identities. Downstream
 portfolio is a downstream surface, not a fifth industry domain.
+Midstream additionally has four [newly authored standalone gas-compressor
+channels](midstream-compressor.md), not reused Upstream readings or an asserted
+extension of the liquid simulator's process topology.
 
 Inventory readers remain domain-specific. Opening balances, catalogs, units,
 fitment and fictional local-coordinate frames are preserved. V2 mutations
@@ -153,9 +163,9 @@ still needs a durable outer retry schedule across process restarts.
 ## Cost and limitations
 
 At 730 hours/month B2 is approximately $25.55 before tax/agreement adjustments.
-Ingestion and storage/network operations vary. The replay limit is 10,800
-observations per two-hour session across nine surfaces, roughly 11 MB at an
-assumed 1 KB per record before billing overhead. Duplicates and control audit
+Ingestion and storage/network operations vary. The replay limit is 11,280
+observations per two-hour session across nine surfaces, approximately 38.74 MB
+for the current normal SDK-style envelopes before billing overhead. Duplicates and control audit
 add overhead. A $40-70/month phase-one planning target at occasional demo usage
 is below the user-approved $500/month target, not an invoice guarantee.
 Stopping a replay does not stop fixed hosting/network charges.

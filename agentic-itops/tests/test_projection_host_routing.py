@@ -45,8 +45,19 @@ def host(monkeypatch, kind="projection", *, authorized=True, archived=False):
             invoke=lambda headers, kind, body: {"status": "model-selected"})
     monkeypatch.setattr(module, "create_worker_model_free_service", ModelFree)
     monkeypatch.setattr(module, "create_worker_service", model_service)
+    monkeypatch.setattr(module, "create_worker_log_bridge", lambda: SimpleNamespace(
+        invoke=lambda headers, operation, body: calls.append(("log-read", operation, body)) or {"status": "no_data"}))
     functions = {f.get_function_name(): f.get_user_function() for f in module.app.get_functions()}
-    assert len(functions) == 9
+    assert set(functions) == {
+        "work", "postmortem", "job", "advance", "budget", "readiness",
+        "projection", "replacement", "source_access", "log_evidence",
+        "watch_observe", "watch_status", "watch_analyze", "watch_analysis",
+        "watch_assess", "watch_agent",
+        "watch_recipe_evaluate", "watch_recipes",
+        "watch_project_outputs", "watch_outputs",
+        "watch_deliver_notifications", "watch_notifications",
+        "watch_investigate_reactive", "watch_reactive", "watch_reactive_audit",
+    }
     return functions, calls
 
 
@@ -64,6 +75,13 @@ def test_exact_projection_and_read_routes_never_construct_model_service(monkeypa
     assert all(call[0] != "model-construction" for call in calls)
     assert any(call[0] == "projection-advance" for call in calls)
     assert any(call[0] == "projection-enqueue" for call in calls)
+
+
+def test_log_read_route_never_constructs_paid_or_workflow_service(monkeypatch):
+    functions, calls = host(monkeypatch)
+    result = functions["log_evidence"](request({"operation": "catalog"}, b'{"surface":"midstream"}'))
+    assert result.status_code == 200
+    assert calls == [("log-read", "catalog", {"surface": "midstream"})]
 
 
 @pytest.mark.parametrize("kind", ["analysis", "ingest", "coverage", "detector", "projection", "replacement"])

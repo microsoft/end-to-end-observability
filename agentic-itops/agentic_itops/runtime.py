@@ -11,7 +11,10 @@ from .consumer.budget import BudgetLedger
 from .consumer.contracts import ContractError, canonical, digest, iso, strict_json, utc
 from .consumer.responses import AgentEngine, AgentFailure, ResponsesTransport, RuntimeAgent
 from .consumer.storage_contract import EvidenceRef, EvidenceStore
-from .portfolio_schemas import ActionPlan, NoActionPlan, output_schema, validate_stage_output
+from .portfolio_schemas import (
+    CONTRACT_VERSION, CONTRACT_VERSIONS, LEGACY_CONTRACT_VERSION,
+    ActionPlan, NoActionPlan, output_schema, validate_stage_output,
+)
 from .model_context import model_candidate
 from .safety_gate import ChangeRequest, ChangeSafetyGate
 
@@ -41,7 +44,8 @@ def bind_runtime_agents(portfolio, versions: dict[str, str]) -> dict[str, Runtim
         agents[compiled.name] = RuntimeAgent.create(
             compiled.name, versions[compiled.name], compiled.output_schema,
             portfolio.function_schemas(compiled.name),
-            {"portfolio_sha256": portfolio.content_sha256, "agent_content_sha256": compiled.content_sha256},
+            {"portfolio_sha256": portfolio.content_sha256, "agent_content_sha256": compiled.content_sha256,
+             "output_contract_version": portfolio.contract_version},
             function_outputs={function.name: function.output_schema for function in functions},
         )
     return agents
@@ -55,10 +59,31 @@ class WorkflowContext:
     knowledge: dict = field(default_factory=dict)
     gate_receipt: dict | None = None
     trigger_payload: dict | None = None
+    contract_version: str = CONTRACT_VERSION
 
     @property
     def citation_ids(self) -> set[str]:
         return {item["event_id"] for item in self.candidate["evidence_refs"]} | set(self.knowledge)
+
+    def incident_identity(self) -> dict:
+        if self.contract_version == CONTRACT_VERSION:
+            return {
+                "incident_fingerprint": self.candidate["incident_fingerprint"],
+                "rule": (
+                    "Identity is application-owned context, not part of your analytical output. "
+                    "Do not output incident_fingerprint, incident_id, workflow_id or an identity envelope. "
+                    "Trusted code binds your strictly validated payload to the immutable candidate. "
+                    "This identity does not establish a fault."),
+            }
+        return {
+            "incident_fingerprint": self.candidate["incident_fingerprint"],
+            "rule": (
+                "When your output schema includes incident_fingerprint, copy this exact opaque value "
+                "unchanged, including any prefix, regardless of analytical status. Do not calculate, "
+                "hash, shorten or replace it with a workflow, request, approval, source, run, asset, "
+                "evidence or retrieved-document ID. An operator investigation retains its assigned "
+                "identity even when no anomaly is found. This identity does not establish a fault."),
+        }
 
     def coordinator_progress(self) -> dict:
         remaining = [name for name in SPECIALIST_ORDER if name not in self.stages]
@@ -77,6 +102,7 @@ class WorkflowContext:
     def model_input(self) -> dict:
         return {
             "industry": "energy_utilities", "incident": model_candidate(self.candidate),
+            "trusted_incident_identity": self.incident_identity(),
             "validated_stages": self.stages, "gate_receipt": self.gate_receipt,
             "required_specialist_order": list(SPECIALIST_ORDER),
             "coordinator_progress": self.coordinator_progress(),
@@ -90,6 +116,12 @@ class WorkflowContext:
                 "A complete descriptive assessment may report no anomaly or causal premise. Do not invent "
                 "thresholds, onset, recovery or human authorship. Report notable absences."
                 if "trigger" in self.candidate else "Preserve the bound deterministic detector episode."),
+            "prototype_scope_rule": (
+                "This whole deployment is a synthetic prototype. The IsSynthetic/OperationalUse labels, "
+                "absence of real-world verification (criticality, customer impact, ownership) and an empty "
+                "knowledge retrieval are expected context, not evidence gaps. Return completed when the "
+                "supplied observations support this stage's own descriptive output; reserve "
+                "insufficient_evidence for missing or contradictory observations that output needs."),
             "IsSynthetic": True, "OperationalUse": "prohibited", "execution_allowed": False,
         }
 
@@ -100,11 +132,20 @@ class PortfolioRuntime:
         ledger: BudgetLedger, evidence: EvidenceStore, gate_policy: dict,
         backend: Callable[[str, str, dict, WorkflowContext], dict],
         *, knowledge_guard: Callable[[WorkflowContext], None] | None = None,
+        before_paid_call: Callable[[], None] | None = None,
+        citation_retries: int = 0,
     ):
         if set(agents) != set(AGENTS):
             raise ContractError("all nine exact portfolio agents must be version-bound")
+        versions = {
+            agent.definition["provenance"].get("output_contract_version", LEGACY_CONTRACT_VERSION)
+            for agent in agents.values()
+        }
+        if len(versions) != 1 or not versions.issubset(CONTRACT_VERSIONS):
+            raise ContractError("all agents must share one supported output contract version")
+        self.contract_version = versions.pop()
         for name, agent in agents.items():
-            if agent.definition["output_schema"] != output_schema(name):
+            if agent.definition["output_schema"] != output_schema(name, contract_version=self.contract_version):
                 raise ContractError("runtime output contract differs from the portfolio compiler")
         hashes = [agent.definition["provenance"].get("portfolio_sha256") for agent in agents.values()]
         if (not isinstance(hashes[0], str) or not re.fullmatch(r"[a-f0-9]{64}", hashes[0])
@@ -118,6 +159,10 @@ class PortfolioRuntime:
         self.policy_hash = digest(self.gate.policy)
         self.backend = backend
         self.knowledge_guard = knowledge_guard
+        if before_paid_call is not None and not callable(before_paid_call):
+            raise ContractError("paid admission requires an explicit callable build guard")
+        self.before_paid_call = before_paid_call
+        self.citation_retries = citation_retries
 
     def _guard_knowledge(self, context: WorkflowContext) -> None:
         if context.knowledge:
@@ -131,7 +176,8 @@ class PortfolioRuntime:
             self.knowledge_guard(context)
 
     def _validate(self, name: str, value: dict, context: WorkflowContext) -> None:
-        validated = validate_stage_output(name, value, known_citations=context.citation_ids)
+        validated = validate_stage_output(
+            name, value, known_citations=context.citation_ids, contract_version=self.contract_version)
         candidate = context.candidate
         events = {item["event_id"]: item for item in candidate["evidence_refs"]}
         for citation in value["citations"]:
@@ -146,7 +192,7 @@ class PortfolioRuntime:
                 retrieved = context.knowledge.get(document["doc_id"])
                 if retrieved is None or document["revision"] != retrieved["revision"]:
                     raise AgentFailure("knowledge document was not retrieved at the declared approved revision")
-        if name in ("ops-orchestrator", "triage-dedup"):
+        if self.contract_version == LEGACY_CONTRACT_VERSION and name in ("ops-orchestrator", "triage-dedup"):
             if value["incident_fingerprint"] != candidate["incident_fingerprint"]:
                 raise AgentFailure("agent substituted another incident fingerprint")
         if name == "industry-signal-pack" and value["industry"] != "energy_utilities":
@@ -181,7 +227,9 @@ class PortfolioRuntime:
         if digest(self.gate.policy) != self.policy_hash:
             raise AgentFailure("gate policy changed within a version-bound runtime")
         output = context.stages["remediation-planner"]
-        validated = validate_stage_output("remediation-planner", output, known_citations=context.citation_ids)
+        validated = validate_stage_output(
+            "remediation-planner", output, known_citations=context.citation_ids,
+            contract_version=self.contract_version)
         proposal = output["plan"]
         if isinstance(validated.plan, NoActionPlan):
             decision = {
@@ -212,6 +260,7 @@ class PortfolioRuntime:
         self, workflow_id: str, candidate_reference: EvidenceRef, *,
         producer_key: str, run_id: str, analysis_revision: int,
         evidence_retained_until: datetime, guard: Callable[[], None],
+        event_sink: Callable[[str, dict], None] | None = None,
     ) -> dict:
         if type(analysis_revision) is not int or analysis_revision < 1:
             raise ContractError("an explicitly allocated positive analysis revision is required")
@@ -243,12 +292,14 @@ class PortfolioRuntime:
             observed_ids.add(event_id)
         if observed_ids != set(by_id):
             raise ContractError("candidate has missing source projections")
-        context = WorkflowContext(workflow_id, candidate)
+        context = WorkflowContext(workflow_id, candidate, contract_version=self.contract_version)
         self.ledger.open_workflow(workflow_id)
         engine: AgentEngine
 
         def guarded():
             guard()
+            if self.before_paid_call is not None:
+                self.before_paid_call()
             if datetime.now(timezone.utc) >= retained_until:
                 raise AgentFailure("source evidence expired during reasoning")
             self._guard_knowledge(context)
@@ -275,10 +326,12 @@ class PortfolioRuntime:
         engine = AgentEngine(self.agents, self.transport, self.ledger, workflow_id,
                              dispatch, lambda name, value: self._validate(name, value, context), guarded,
                              continuation_context=lambda: {
+                                 "trusted_incident_identity": context.incident_identity(),
                                  "gate_receipt": context.gate_receipt,
                                  "coordinator_progress": context.coordinator_progress(),
                              },
-                             citation_scope=lambda: context.citation_ids)
+                             citation_scope=lambda: context.citation_ids, event_sink=event_sink,
+                             citation_retries=self.citation_retries)
         for name in ("industry-signal-pack", "triage-dedup"):
             context.stages[name] = engine.invoke(name, context.model_input())
         context.stages["ops-orchestrator"] = engine.invoke("ops-orchestrator", context.model_input())
@@ -325,12 +378,17 @@ class PortfolioRuntime:
                 "evidence_id": document_id, "sha256": document["sha256"],
                 "retained_until_utc": iso(expiry), "verified": True,
             })
+        if self.contract_version == CONTRACT_VERSION:
+            from .result_identity import bind_result_identity
+            bind_result_identity(header, candidate, candidate_reference)
         return header
 
     def run_lifecycle_stage(
         self, name: str, workflow_id: str, payload: dict, known_citations: set[str],
         *, guard: Callable[[], None], candidate: dict | None = None,
         receipt_sink: Callable[[dict], None] | None = None,
+        event_sink: Callable[[str, dict], None] | None = None,
+        prereview: bool = False,
     ) -> dict:
         if name not in ("postmortem-drafter", "alert-hygiene"):
             raise ContractError("only the two separately triggered lifecycle agents belong here")
@@ -342,7 +400,10 @@ class PortfolioRuntime:
                 or not source["producer_key"] or not isinstance(source.get("run_id"), str)
                 or not source["run_id"] or not known_citations):
             raise ContractError("lifecycle work requires ledger-bound source scope and evidence")
-        if name == "postmortem-drafter" and payload.get("review_state") != "closed":
+        # Reactive investigations draft before review; publication still needs
+        # human acceptance plus a separate KnowledgeReviewer approval.
+        allowed_states = {"closed", "pending_human_review"} if prereview else {"closed"}
+        if name == "postmortem-drafter" and payload.get("review_state") not in allowed_states:
             raise ContractError("postmortem drafting requires a verified closed review revision")
         self.ledger.open_workflow(workflow_id)
         if candidate is not None and (
@@ -351,7 +412,7 @@ class PortfolioRuntime:
             raise ContractError("lifecycle candidate differs from its authoritative source/evidence")
         context = WorkflowContext(
             workflow_id, candidate or {"source": source, "evidence_refs": [{"event_id": item} for item in known_citations]},
-            trigger_payload=payload,
+            trigger_payload=payload, contract_version=self.contract_version,
         )
 
         def validate(agent_name, value):
@@ -365,12 +426,14 @@ class PortfolioRuntime:
 
         def guarded():
             guard()
+            if self.before_paid_call is not None:
+                self.before_paid_call()
             self._guard_knowledge(context)
 
         engine = AgentEngine(
             self.agents, self.transport, self.ledger, workflow_id,
             lambda agent, function, arguments: self.backend(agent, function, arguments, context),
-            validate, guarded, citation_scope=lambda: context.citation_ids,
+            validate, guarded, citation_scope=lambda: context.citation_ids, event_sink=event_sink,
         )
         output = engine.invoke(name, payload)
         guarded()

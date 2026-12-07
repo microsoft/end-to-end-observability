@@ -5,7 +5,7 @@ import re
 
 from ..consumer.responses import ProviderFailureDetails
 from ..consumer.schema_diagnostics import KEYWORDS as SCHEMA_KEYWORDS, from_stored_message, schema_fields
-from ..runtime import AGENTS
+from ..runtime import AGENTS, SPECIALIST_ORDER
 
 
 PORTFOLIO_REASONS = (
@@ -15,6 +15,45 @@ PORTFOLIO_REASONS = (
     "citation is not in trusted evidence",
     "document revision must match its citation",
 )
+AGENT_GUARD_REASONS = frozenset({
+    "unbound or recursive agent invocation",
+    "complete agent context exceeds the bound; truncation is forbidden",
+    "provider response exceeds its supported byte bound",
+    "provider response has no supported output",
+    "native or unknown tool activity has no proven isolation/budget bound",
+    "parallel function dispatch is not authorized",
+    "invalid assistant output message",
+    "agent refused or returned unsupported message content",
+    "agent output text is malformed",
+    "agent final result must be a nonempty object",
+    "agent requested an unbound function",
+    "function arguments must be a JSON string",
+    "function arguments must be an object",
+    "trusted function returned no explicit result",
+    "provider usage is absent; full reservation retained",
+    "provider usage is invalid; full reservation retained",
+    "knowledge document IDs cannot shadow source observation IDs",
+    "retrieved knowledge has no bound eligibility/revocation guard",
+    "retrieved knowledge support has expired",
+    "knowledge citation revision does not match the approved retrieval",
+    "observation citation cannot claim a knowledge document revision",
+    "knowledge document was not retrieved at the declared approved revision",
+    "agent substituted another incident fingerprint",
+    "agent substituted the trusted producer industry",
+    "postmortem cannot replace administrative closure with observed recovery",
+    "an empty RCA requires explicit notable absence",
+    "planner target/radius differs from the single authorized synthetic entity",
+    "planner runbook was not returned by approved retrieval",
+    "coordinator rewrote the validated proposal, gate or RCA",
+    "gate policy changed within a version-bound runtime",
+    "synthetic proposal unexpectedly received operational authority",
+    "source evidence expired during reasoning",
+    "delegation is restricted to the actual coordinator",
+    "coordinator violated the required specialist order",
+    "communications require the exact finalized planner gate receipt",
+    "postmortem changed the trusted closure basis",
+    "hygiene invented a quantitative savings estimate",
+})
 ERROR_CODES = {
     "PortfolioError", "AgentFailure", "ValidationError", "ContractError",
     "RateLimitError", "BudgetExceeded", "IntegrityConflict", "LostLease",
@@ -54,6 +93,28 @@ def _schema_failure(message):
     return result
 
 
+def _agent_guard_failure(message):
+    if type(message) is not str or len(message) > 512:
+        return None
+    for reason in AGENT_GUARD_REASONS:
+        if message == "AgentFailure: " + reason:
+            return {"reason": reason, "diagnostic_basis": "exact_runtime_guard_message"}
+    match = re.fullmatch(
+        r"AgentFailure: coordinator finished before all specialist/gate stages: "
+        r"missing_stages=([a-z,-]{1,128}); gate_receipt_present=(True|False)", message)
+    if match is None:
+        return None
+    stages = [] if match[1] == "none" else match[1].split(",")
+    if stages != [stage for stage in SPECIALIST_ORDER if stage in stages]:
+        return None
+    return {
+        "reason": "coordinator finished before all specialist/gate stages",
+        "diagnostic_basis": "bounded_runtime_progress_message",
+        "remaining_specialist_stages": stages,
+        "gate_receipt_present": match[2] == "True",
+    }
+
+
 def failure_diagnostic(job: dict) -> dict:
     if job.get("status") != "failed":
         return {"status": "not_failed"}
@@ -81,6 +142,9 @@ def failure_diagnostic(job: dict) -> dict:
         if details is not None:
             return {"status": "classified", "error_code": code,
                     "reason": "provider_response_failed", **asdict(details)}
+        guard = _agent_guard_failure(message)
+        if guard is not None:
+            return {"status": "classified", "error_code": code, **guard}
     if code == "PortfolioError":
         for agent in AGENTS:
             for reason in PORTFOLIO_REASONS:

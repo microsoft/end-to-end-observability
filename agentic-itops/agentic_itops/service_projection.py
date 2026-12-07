@@ -7,12 +7,12 @@ import re
 import httpx
 
 from .application_results import ApplicationResults
-from .consumer.contracts import ContractError, canonical, iso, strict_json
+from .consumer.contracts import ContractError, canonical, digest, iso, strict_json
 from .consumer.evidence import validate_reference, verify
 from .consumer.sql_connect import managed_identity_sql_factory
 from .consumer.storage import SqlServerWorkflowStore
 from .consumer.storage_contract import EvidenceRef, IntegrityConflict
-from .hosting import _required, _scope_configuration, create_review_app
+from .hosting import _required, _scope_configuration, create_review_app, domain_scope_configuration
 from .portfolio import _url
 from .review import SqlServerReviewRepository
 from .review.contracts import AGENTS, OVERLAY, ReviewError, result_header, safe_overlay, source as source_header
@@ -21,6 +21,9 @@ from .service_auth import ServiceAuthenticator, application_token_scope, request
 
 class ProjectionDependencyError(RuntimeError):
     """Fixed diagnostic codes only; never include response bodies or tokens."""
+
+
+REACTIVE_PROJECTION_BYTES = 3_000_000
 
 
 def _projection_response(response):
@@ -69,6 +72,21 @@ class RemoteResultProjector:
             raise IntegrityConflict("remote projection did not acknowledge the exact durable result")
         return value
 
+    def project_reactive(self, result, candidate):
+        response = self.client.post(
+            self.origin + "/internal/results/project-reactive",
+            headers={"Authorization": "Bearer " + self.credential.get_token(
+                self.token_scope).token, "Content-Type": "application/json"},
+            content=canonical({"result": result, "candidate": candidate}),
+            timeout=60, follow_redirects=False)
+        _projection_response(response)
+        value = request_document(response.content, maximum=4096)
+        if (set(value) != {"result_id", "analysis_revision", "etag"}
+                or value["result_id"] != result["result_id"]
+                or value["analysis_revision"] != result["analysis_revision"]):
+            raise IntegrityConflict("remote reactive projection did not acknowledge the exact result")
+        return value
+
     def project_failure(self, workflow_id):
         if not isinstance(workflow_id, str) or not re.fullmatch(r"[a-f0-9]{64}", workflow_id):
             raise ContractError("an exact durable workflow digest is required")
@@ -105,9 +123,10 @@ class RemoteResultProjector:
 
 
 class ResultProjectionService:
-    def __init__(self, auth, results, evidence, repository, sources):
+    def __init__(self, auth, results, evidence, repository, sources, domain_sources=None):
         self.auth, self.results, self.evidence, self.repository = auth, results, evidence, repository
         self.sources = sources
+        self.domain_sources = dict(domain_sources or {})
 
     def readiness(self, headers):
         self.auth.authenticate(headers, "Results.Project")
@@ -134,6 +153,58 @@ class ResultProjectionService:
                 or result["incident_id"] != row["incident_id"] or result["analysis_revision"] != row["revision"]
                 or source["producer_key"] != row["producer_key"] or source["run_id"] != row["run_id"]):
             raise IntegrityConflict("projection differs from the server-held source and SQL result receipt")
+        if result["schema_version"] == "2":
+            from .result_identity import validate_result_binding
+            reference = EvidenceRef(**row["candidate"])
+            candidate = strict_json(self.evidence.read(reference))
+            validate_result_binding(result, candidate, reference)
+        revision = self.repository.register_result(result)
+        return {"result_id": result["result_id"], "analysis_revision": result["analysis_revision"],
+                "etag": revision["etag"]}
+
+    def project_reactive(self, headers, body):
+        """Register a completed reactive Watch investigation as review revision 1.
+
+        The worker identity is the same trust boundary as legacy SQL results;
+        the review side still re-derives candidate binding and source scope.
+        """
+        self.auth.authenticate(headers, "Results.Project")
+        if not isinstance(body, dict) or set(body) != {"result", "candidate"}:
+            raise ContractError("reactive projection requires exactly result and candidate")
+        result, candidate = result_header(body["result"]), body["candidate"]
+        try:
+            reference = EvidenceRef(**result.get("coverage", {}).get("candidate_evidence", {}))
+        except TypeError:
+            raise ContractError("reactive projection requires its candidate evidence reference") from None
+        if (not isinstance(candidate, dict)
+                or digest(candidate) != reference.sha256
+                or len(canonical(candidate)) != reference.byte_length
+                or not result["incident_id"].startswith("watch-investigation-")
+                or result["analysis_revision"] not in (1, 2) or result["status"] != "completed"
+                or result["schema_version"] != "2"):
+            raise IntegrityConflict("reactive projection requires its exact completed candidate-bound result")
+        if result["analysis_revision"] == 2:
+            # Revision 2 is only the post-closure postmortem of a human-closed revision 1.
+            closed = self.repository.get_revision(result["incident_id"], 1)
+            first = closed["result"]
+            if (not closed["current"] or closed["review_state"] != "closed"
+                    or result.get("postmortem_draft") is None
+                    or result["stage_results"].get("postmortem-drafter", {}).get("status") != "completed"
+                    or first["coverage"]["candidate_evidence"] != result["coverage"]["candidate_evidence"]
+                    or first["source"] != result["source"]):
+                raise IntegrityConflict("reactive revision 2 requires a postmortem of the closed revision 1")
+        source = source_header(candidate["source"])
+        configured = self.sources.get((source["producer_key"], source["run_id"], source["domain"]))
+        if configured is None:
+            configured = self.sources.get((source["producer_key"], source["run_id"]))
+        if configured is None:
+            # Continuous runs rotate run_id; an explicit producer+domain entry admits them.
+            configured = self.domain_sources.get((source["producer_key"], source["domain"]))
+        if (configured is None or source["domain"] != configured["domain"]
+                or not set(source["surfaces"]).issubset(configured["surfaces"])):
+            raise IntegrityConflict("reactive projection is outside the configured review sources")
+        from .result_identity import validate_result_binding
+        validate_result_binding(result, candidate, reference)
         revision = self.repository.register_result(result)
         return {"result_id": result["result_id"], "analysis_revision": result["analysis_revision"],
                 "etag": revision["etag"]}
@@ -217,17 +288,11 @@ def create_review_service(environment=None):
     from werkzeug.middleware.dispatcher import DispatcherMiddleware
     from .service_runtime import _evidence, _identity
     from .review.advancement import RemotePublisherAdvancer, RemoteWorkAdvancer
+    from .review.stage_diagnostics import StageDiagnostics
+    from .stage_journal import StageJournal
 
     environment = os.environ if environment is None else environment
     credential = _identity(environment)
-    review = create_review_app(environment, work_advancer=RemoteWorkAdvancer(
-        _required(environment, "ITOPS_WORKER_ORIGIN"), credential,
-        httpx.Client(transport=httpx.HTTPTransport(retries=0)),
-        token_scope=_required(environment, "ITOPS_WORKER_TOKEN_SCOPE")),
-        publication_advancer=RemotePublisherAdvancer(
-            _required(environment, "ITOPS_PUBLISHER_ORIGIN"), credential,
-            httpx.Client(transport=httpx.HTTPTransport(retries=0)),
-            token_scope=_required(environment, "ITOPS_PUBLISHER_TOKEN_SCOPE")))
     factory = managed_identity_sql_factory(
         _required(environment, "ITOPS_SQL_SERVER"), _required(environment, "ITOPS_SQL_DATABASE"),
         _required(environment, "AZURE_CLIENT_ID"))
@@ -235,11 +300,28 @@ def create_review_service(environment=None):
         _required(environment, "ENTRA_TENANT_ID"), _required(environment, "ITOPS_PROJECTION_AUDIENCE"),
         strict_json(_required(environment, "ITOPS_PROJECTION_CALLERS_JSON")))
     sources, _ = _scope_configuration(_required(environment, "ITOPS_REVIEW_SCOPES_JSON"))
+    domain_sources, _ = domain_scope_configuration(environment)
     service = ResultProjectionService(
         auth, ApplicationResults(SqlServerWorkflowStore(factory)), _evidence(environment, credential),
-        SqlServerReviewRepository(factory), sources)
+        SqlServerReviewRepository(factory), sources, domain_sources)
+    review = create_review_app(environment, work_advancer=RemoteWorkAdvancer(
+        _required(environment, "ITOPS_WORKER_ORIGIN"), credential,
+        httpx.Client(transport=httpx.HTTPTransport(retries=0)),
+        token_scope=_required(environment, "ITOPS_WORKER_TOKEN_SCOPE")),
+        publication_advancer=RemotePublisherAdvancer(
+            _required(environment, "ITOPS_PUBLISHER_ORIGIN"), credential,
+            httpx.Client(transport=httpx.HTTPTransport(retries=0)),
+            token_scope=_required(environment, "ITOPS_PUBLISHER_TOKEN_SCOPE")),
+        stage_diagnostics=StageDiagnostics(StageJournal(service.results.store, service.evidence)).read)
     projection = Flask("immutable-result-projection")
-    projection.config["MAX_CONTENT_LENGTH"] = 4096
+    # Reactive projection carries its immutable candidate; other routes stay 4 KiB-bounded.
+    projection.config["MAX_CONTENT_LENGTH"] = REACTIVE_PROJECTION_BYTES
+
+    @projection.before_request
+    def bound_small_requests():
+        # Only the reactive route carries a full result + candidate.
+        if not request.path.endswith("/project-reactive") and (request.content_length or 0) > 4096:
+            return {"error": "request_too_large"}, 413
 
     @projection.get("/readiness")
     def readiness():
@@ -278,10 +360,50 @@ def create_review_service(environment=None):
         except KeyError:
             return {"error": "unknown_result"}, 404
 
+    @projection.post("/project-reactive")
+    def project_reactive():
+        try:
+            service.auth.authenticate(request.headers, "Results.Project")
+            value = service.project_reactive(
+                request.headers, request_document(request.get_data(), maximum=REACTIVE_PROJECTION_BYTES))
+            return projection.response_class(canonical(value), mimetype="application/json")
+        except ReviewError as exc:
+            return {"error": str(exc)}, exc.status
+        except ContractError:
+            return {"error": "invalid_projection_request"}, 422
+        except IntegrityConflict:
+            return {"error": "unavailable_or_conflicting_result"}, 409
+
     @projection.after_request
     def protect(response):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-    return DispatcherMiddleware(review, {"/internal/results": projection})
+    from .service_log_bridge import IDENTITY_READ_TIMEOUT, bridge_enabled, create_review_log_bridge
+    from .service_watch import configure_review_watch
+    from .service_watch_analysis import configure_review_analysis, create_review_analysis_gateway
+    from .service_watch_agent import configure_review_watch_agent
+    from .service_watch_recipes import configure_review_watch_recipes
+    from .service_watch_outputs import configure_review_watch_outputs
+    from .service_watch_notifications import configure_review_watch_notifications
+    from .service_watch_reactive import configure_review_watch_reactive
+    from .service_watch import flag
+
+    configure_review_watch(review, environment)
+    configure_review_analysis(review, environment)
+    configure_review_watch_agent(review, environment)
+    configure_review_watch_recipes(review, environment)
+    configure_review_watch_outputs(review, environment)
+    configure_review_watch_notifications(review, environment)
+    configure_review_watch_reactive(review, environment)
+    from .watch_scopes import configure_watch_catalog
+    configure_watch_catalog(review, environment)
+
+    mounts = {"/internal/results": projection}
+    if bridge_enabled(environment):
+        mounts["/agent-tools/logs"] = create_review_log_bridge(
+            environment, _identity(environment, read_timeout=IDENTITY_READ_TIMEOUT))
+    if flag(environment, "ITOPS_WATCH_ANALYSIS_TOOLS_ENABLED"):
+        mounts["/agent-tools/watch"] = create_review_analysis_gateway(environment)
+    return DispatcherMiddleware(review, mounts)

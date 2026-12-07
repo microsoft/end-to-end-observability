@@ -1,0 +1,16 @@
+{
+  "version": "2.0",
+  "functionTimeout": "00:20:00",
+  "logging": {
+    "logLevel": {
+      "default": "Warning",
+      "Host.Results": "Information",
+      "Function.appwatch_tick.User": "Information",
+      "Function.appwatch_investigate.User": "Information",
+      "Function.appwatch_replay.User": "Information"
+    },
+    "applicationInsights": {
+      "samplingSettings": {"isEnabled": true, "excludedTypes": "Trace"}
+    }
+  }
+}

@@ -186,16 +186,18 @@ def test_legacy_generic_provider_failure_does_not_invent_a_reason_or_agent():
     }
 
 
-@pytest.mark.parametrize("text", [
-    "provider usage is absent; full reservation retained",
-    "provider usage is invalid; full reservation retained",
-    "native or unknown tool activity has no proven isolation/budget bound",
-    "provider response did not complete successfully private-token",
-    "private-token",
+@pytest.mark.parametrize("text,classified", [
+    ("provider usage is absent; full reservation retained", True),
+    ("provider usage is invalid; full reservation retained", True),
+    ("native or unknown tool activity has no proven isolation/budget bound", True),
+    ("provider response did not complete successfully private-token", False),
+    ("private-token", False),
 ])
-def test_other_generic_agent_failures_remain_safely_unclassified(text):
-    assert failure_diagnostic(stored(AgentFailure(text))) == {
-        "status": "unclassified_failure", "error_code": "AgentFailure"}
+def test_runtime_guards_are_classified_but_unknown_text_is_not_reflected(text, classified):
+    expected = ({"status": "classified", "error_code": "AgentFailure", "reason": text,
+                 "diagnostic_basis": "exact_runtime_guard_message"} if classified else
+                {"status": "unclassified_failure", "error_code": "AgentFailure"})
+    assert failure_diagnostic(stored(AgentFailure(text))) == expected
 
 
 @pytest.mark.parametrize("code", [None, [], {}, True, "private-token"])

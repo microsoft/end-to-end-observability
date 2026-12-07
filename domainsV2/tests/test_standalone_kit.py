@@ -90,7 +90,7 @@ assert 'v2-controls' in ui.selector()
         for surface in SURFACES:
             model = replay.initial_model(surface)
             sample = replay.sample(surface, model, 0, "2026-09-14T12:00:00Z")
-            self.assertEqual(len(sample["observations"]), 10, surface)
+            self.assertEqual(len(sample["observations"]), 14 if surface == "midstream" else 10, surface)
             self.assertTrue(replay.scenarios(surface), surface)
 
 

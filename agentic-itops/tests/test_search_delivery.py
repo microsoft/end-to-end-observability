@@ -1065,3 +1065,52 @@ def test_identity_latency_cannot_start_model_call_after_reserved_deadline(settin
         embedding.embed("synthetic input", operation_id="expired-during-auth")
     assert not wire.requests
     assert finance.settlements == [("offline-1", None)]
+
+
+def test_domain_scope_retrieves_lessons_from_earlier_source_runs(settings, repo):
+    publication = approve(repo)
+    _, search_wire, _, embedding, delivery, _, credential = adapters(settings, repo)
+    assert PublisherDispatcher(repo, delivery, owner=OWNER).run_once()["status"] == "accepted"
+    # Tomorrow's continuous run: a different run_id, same producer + domain.
+    later = replace(settings, allowed_sources=frozenset({("producer-a", "run-tomorrow")}),
+                    domain_sources=frozenset({("producer-a", "energy")}))
+    retriever = ApprovedKnowledgeRetriever(later, embedding, repo, credential=credential, transport=search_wire)
+    with pytest.raises(ReviewError):
+        retrieve(retriever)
+    artifact = retriever.retrieve("synthetic energy incident", producer_key="producer-a",
+                                  snapshot_id=later.snapshot_id, domain="energy")
+    assert [item["publication_id"] for item in artifact["documents"]] == [publication["publication_id"]]
+    query = json.loads(search_wire.requests[-1][0].body)
+    assert "producer_key eq 'producer-a'" in query["filter"] and "run_id eq" not in query["filter"]
+    retriever.guard_documents(artifact["documents"], producer_key="producer-a",
+                              snapshot_id=later.snapshot_id, domain="energy")
+    with pytest.raises(ReviewError):
+        retriever.retrieve("synthetic energy incident", producer_key="producer-a", snapshot_id=later.snapshot_id, domain="other")
+    other = replace(later, domain_sources=frozenset({("producer-a", "energy"), ("producer-a", "other")}))
+    foreign = ApprovedKnowledgeRetriever(other, embedding, repo, credential=credential, transport=search_wire)
+    assert foreign.retrieve("synthetic energy incident", producer_key="producer-a", snapshot_id=other.snapshot_id,
+                            domain="other")["documents"] == []
+    with pytest.raises(ReviewError):
+        foreign.guard_documents(artifact["documents"], producer_key="producer-a",
+                                snapshot_id=other.snapshot_id, domain="other")
+
+
+def test_domain_scopes_parse_from_environment_only_as_explicit_pairs(settings):
+    from agentic_itops.review import search_delivery
+    environment = {
+        "ITOPS_SEARCH_SCOPES_JSON": json.dumps([{"producer_key": "producer-a", "run_id": "run-a"}]),
+        "ITOPS_SEARCH_DOMAIN_SCOPES_JSON": json.dumps([{"producer_key": "producer-a", "domain": "energy"}]),
+        "ITOPS_EMBEDDING_DIMENSIONS": str(DIMENSIONS), "AZURE_CLIENT_ID": OWNER,
+        "ITOPS_SEARCH_SNAPSHOT_ID": settings.snapshot_id, "ITOPS_SEARCH_ENDPOINT": SEARCH_ENDPOINT,
+        "ITOPS_SEARCH_INDEX": INDEX_NAME, "ITOPS_OPENAI_ENDPOINT": OPENAI_ENDPOINT,
+        "ITOPS_EMBEDDING_DEPLOYMENT": MODEL, "ITOPS_EMBEDDING_MODEL": MODEL,
+        "ITOPS_EMBEDDING_MODEL_VERSION": search_delivery.MODEL_VERSION,
+    }
+    assert search_delivery.SearchServiceSettings.from_environment(environment).domain_sources == frozenset(
+        {("producer-a", "energy")})
+    for bad in ([{"producer_key": "producer-a", "domain": "*"}], [{"producer_key": "producer-a"}], []):
+        with pytest.raises(ReviewError):
+            search_delivery.SearchServiceSettings.from_environment(
+                {**environment, "ITOPS_SEARCH_DOMAIN_SCOPES_JSON": json.dumps(bad)})
+    without = {key: value for key, value in environment.items() if key != "ITOPS_SEARCH_DOMAIN_SCOPES_JSON"}
+    assert search_delivery.SearchServiceSettings.from_environment(without).domain_sources == frozenset()

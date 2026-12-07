@@ -51,10 +51,10 @@ class Context:
         return False
 
 
-def setup_probe(monkeypatch, tmp_path, vector=None):
+def setup_probe(monkeypatch, tmp_path, vector=None, reply=None, arguments=()):
     output = tmp_path / "receipt.json"
     calls = []
-    usage = SimpleNamespace(model_dump=lambda **_: {"total_tokens": 10})
+    usage = SimpleNamespace(input_tokens=6, output_tokens=4, model_dump=lambda **_: {"total_tokens": 10})
 
     class Client(Context):
         def __init__(self, endpoint):
@@ -64,8 +64,8 @@ def setup_probe(monkeypatch, tmp_path, vector=None):
 
         def respond(self, **kwargs):
             calls.append(("responses", self.endpoint, kwargs))
-            return SimpleNamespace(status="completed", output_text="FOUNDATION_READY",
-                                   usage=usage, model="gpt-5.6-luna")
+            return reply or SimpleNamespace(status="completed", output_text="FOUNDATION_READY",
+                                            usage=usage, model="gpt-5.6-luna")
 
         def embed(self, **kwargs):
             calls.append(("embeddings", self.endpoint, kwargs))
@@ -89,7 +89,7 @@ def setup_probe(monkeypatch, tmp_path, vector=None):
     monkeypatch.setattr("sys.argv", [
         "smoke_foundation", "--project-endpoint", PROJECT,
         "--openai-endpoint", ACCOUNT, "--tenant-id", "test-tenant",
-        "--output", str(output),
+        "--output", str(output), *arguments,
     ])
     return output, calls
 
@@ -102,7 +102,9 @@ def test_probe_separates_project_responses_and_account_embeddings(monkeypatch, t
     ]
     assert calls[0][2]["store"] is False
     assert calls[0][2]["max_output_tokens"] == 2048
-    assert json.loads(output.read_text())["status"] == "passed"
+    assert calls[0][2]["model"] == "gpt-5-6-luna"
+    report = json.loads(output.read_text())
+    assert report["status"] == "passed" and report["model_deployment"] == "gpt-5-6-luna"
 
 
 def test_existing_receipt_prevents_any_model_request(monkeypatch, tmp_path):
@@ -133,3 +135,45 @@ def test_cross_account_endpoints_rejected_before_calls(monkeypatch, tmp_path):
         smoke.main()
     assert not calls
     assert not output.exists()
+
+
+def test_model_deployment_must_be_an_approved_portfolio_deployment():
+    for name in ("gpt-5-6-luna", "gpt-6-1-sol", "gpt-6-2-sol"):
+        assert smoke.check_model_deployment(name) == name
+    for name in ("gpt-4o", "gpt-6-3-sol", "GPT-6-1-SOL", " gpt-6-1-sol", ""):
+        with pytest.raises(ValueError):
+            smoke.check_model_deployment(name)
+
+
+@pytest.mark.parametrize("deployment", ["gpt-6-1-sol", "gpt-6-2-sol"])
+def test_probe_calls_and_reports_the_selected_deployment(monkeypatch, tmp_path, deployment):
+    output, calls = setup_probe(monkeypatch, tmp_path, arguments=["--model-deployment", deployment])
+    smoke.main()
+    assert calls[0][2]["model"] == deployment
+    report = json.loads(output.read_text())
+    assert report["status"] == "passed" and report["model_deployment"] == deployment
+
+
+def test_unapproved_deployment_is_refused_before_any_request_or_receipt(monkeypatch, tmp_path):
+    output, calls = setup_probe(monkeypatch, tmp_path, arguments=["--model-deployment", "gpt-4o"])
+    with pytest.raises(SystemExit):
+        smoke.main()
+    assert not calls
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("text,usage", [
+    ("", (0, 0)),  # card M-02 F10: completed with an empty output and zero usage
+    ("FOUNDATION_READY", (0, 4)), ("FOUNDATION_READY", (6, 0)), ("", (6, 4)), ("FOUNDATION_READY", None),
+])
+def test_completed_response_without_output_or_usage_fails_the_gate(monkeypatch, tmp_path, text, usage):
+    reply = SimpleNamespace(status="completed", output_text=text, model="gpt-6.2-sol", usage=None if usage is None
+                            else SimpleNamespace(input_tokens=usage[0], output_tokens=usage[1],
+                                                 model_dump=lambda **_: {}))
+    output, calls = setup_probe(monkeypatch, tmp_path, reply=reply, arguments=["--model-deployment", "gpt-6-2-sol"])
+    with pytest.raises(ValueError, match="completed without output or usage"):
+        smoke.main()
+    assert [kind for kind, _, _ in calls] == ["responses"]
+    report = json.loads(output.read_text())
+    assert report["status"] == "failed" and report["model_deployment"] == "gpt-6-2-sol"
+    assert "responses" not in report["results"]

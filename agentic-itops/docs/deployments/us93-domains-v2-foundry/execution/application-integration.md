@@ -1,8 +1,327 @@
 # Story 93 application integration
 
-## Current checkpoint: Midstream ingestion complete; AI result validation failed
+## Current checkpoint: Midstream ingestion complete; AI analysis still failed
+
+### R3 reconciled: exact remaining trusted-citation failure
+
+All corrected v3 services are delivered. Fresh authenticated readiness proved the
+executing worker content digest and the new actor/source-bound r3 approval.
+Old/new candidate comparison proved identical normalized substantive evidence;
+only the explicitly excluded batch provenance changed.
+
+The one reasoning advancement was submitted at approximately
+2026-09-19T02:43Z. Its browser wait expired while the request still appeared
+pending; it was not resubmitted. Subsequent authenticated SQL job, stage and
+budget reads established terminal failure with no final result:
+
+| Evidence | Outcome |
+| --- | --- |
+| Preparation | `8fc38e7cb1ad8955a83019f96de175579beba7e0cbba611d4e9d0bca54d9d952`, completed |
+| Reasoning | `2af5b554d18c4b99bf740419a7acc159d7306644f34dca8df3898da8193880f7`, failed |
+| Candidate | `3b4091143ad299e9d902163aadf07ba9f9f713cfdfbf6e19c57f9225e603a764` |
+| Validated, retained stages | industry-signal-pack, triage-dedup, runbook-memory, rca-investigator; all exact agent version 4 and contract v2 |
+| Root failure | remediation-planner; `trusted_citations`; `citations[2].source_id`; `enum`; actual type string |
+| Coordinator | propagated the child validation failure; not proof of a separate model-output defect |
+| Provider accounting | 16 chat calls and 3 embedding calls, all settled; 11 tool dispatches |
+| Accounted cost | USD 0.335789806 for this run; conservative reservations, not a billing invoice |
+| Final result / acceptance | unavailable / prohibited |
+
+This confirms live running-build admission, model/application identity separation
+and retained partial-stage evidence. It does **not** complete end-to-end analysis.
+The rejected citation string is deliberately not retained; do not infer whether
+it was mistyped, invented or a legitimate source outside the current scope.
+Registered Foundry output formatting is static; the runtime supplies trusted IDs
+and separately enforces the dynamic citation allowlist. Do not weaken that check,
+silently replace/drop citations, claim partial work as success, or replay r3.
+The separately authorized single verification has been consumed.
+
+Immutable browser evidence is in the session's `review-browser-actions`:
+`architecture-v3-r3-direct-job.json`, `architecture-v3-r3-direct-stages.json`
+and `architecture-v3-r3-direct-budget.json`. The original advancement intent
+remains in `architecture-v3-r3-ai-once.json`. Direct read-only browser navigation
+was used after form accessibility updates became unreliable; no authentication
+was bypassed and no tokens/cookies were extracted.
+
+### SQL migration and review verified; Functions delivery in progress
+
+The corrected migration completed at 2026-09-19T02:13:39Z:
+`application-stage/001` reports `applied` with the corrected source digest; all
+older migrations remain unchanged and minimal grants completed. SQL administrator
+restoration and disabled/disarmed bootstrap cleanup are verified.
+
+Review v3 is running after completed container/auth startup. Its actual Oryx
+source/manifest bytes match the approved package. Authenticated stage diagnostics
+successfully reports r2 as failed with no historical stage journal, no acceptance
+and no automatic retry. Anonymous access remains HTTP 401. Functions deployment
+is running; the new paid verification has not started.
+
+All three architectural corrections passed 2055 Python and 3 review-UI checks.
+The frozen v2 release's first live deployment failed at Azure SQL migration
+`application-stage/001`, batch 1, with a `ProgrammingError` categorized safely
+as syntax/parameter. Private connectivity and the bootstrap SQL identity passed.
+Review and Functions remain on their earlier packages; no new AI run occurred.
+The exact failed bundle used `nvarchar(8000)`, exceeding SQL Server's
+`nvarchar(n)` limit of 4,000 byte-pairs. The correction uses `nvarchar(max)` with
+`ISJSON` and `DATALENGTH <= 16000`, retaining the metadata bound. No driver or
+parameter workaround was needed.
+
+Corrected v3 validation passed 2071 Python and 3 review-UI checks. Complete
+service/bootstrap member maps reproduce current source and genuine v4 runtime
+artifacts byte-for-byte. New proof:
+`be5ff99812f52f6deb9b585fdf02a2079ab71291d6432051628e071f6feda7f0`.
+Current worker content/admission digest:
+`e6b57088e10e8b9cafc8bbd456c88c125b61cc90c2764655bc063af16120a2cf`.
+The v3 migration started at approximately 2026-09-19T02:02Z; successful Azure SQL
+execution and service delivery are still required. The runner's explicit
+rollback is code evidence, not an independent attestation of the failed live
+transaction's final state.
+
+Both deployment cleanup and the subsequent disarmed diagnostic window restored
+the original SQL administrator and disabled/disarmed bootstrap state. Failed
+artifacts and receipts are preserved. The deployment controller now retains the
+correlated sanitized failure receipt before cleanup, avoiding a second activation
+solely to recover error details; 159 controller/provider checks pass.
+
+The new, never-activated r3 approval is explicitly bounded to
+2026-09-19T04:00:00Z under the user's latest implementation/run authorization.
+It will bind the corrected worker's running-build digest and unchanged Midstream
+evidence. This does not reopen r2 or authorize paid retries, acceptance,
+publication, closure or operational actions.
+
+### Approved implementation; paid verification remains unused
+
+The user authorized all three corrections and the AI verification with
+"implement it now. and approve ai run.. no babysit". The existing source,
+subscription, Central US deployment and synthetic-only limits remain unchanged.
+
+Implemented locally: explicit `us93-portfolio-v2` source/compiler/runtime
+versioning; analytical-only model schemas; application-bound result schema 2
+identity envelope and stage identity digests; strict projection verification
+against SQL-owned candidate bytes. V1 output schemas, legacy result shapes and
+fingerprint rejection remain available without relabeling historical artifacts.
+Mixed-version lifecycle work fails before inference rather than rewriting old
+analytical output. Unexpected v2 model identity fields fail validation.
+
+The new nine-agent registration plan is prepared offline under
+`.build/midstream-architecture-r1/registration-plan.json`, digest
+`10c9f4c34b41d3632ab4c2009a913bbaf78a4742d19d96b5780ff02216b40243`.
+All nine agents have now been registered/read back at exact version `4`;
+receipt SHA256
+`07d869c41b0021a1cbd31683b2c88bd524a05c576be58fa752fa7a1082a2fc31`.
+Old versions remain intact. The registrar's existing project-scoped Foundry User
+role was verified live; no role was changed and no model response was requested.
+The application has not switched to v4 yet.
+
+The durable stage journal is integrated into reasoning/lifecycle execution.
+Actual SQL-backed failure injection proves six validated output blobs survive
+a late coordinator validation failure, with safe diagnostics and no final result,
+acceptance or automatic retry. New paid work checks the journal schema and
+running-build guard before reservation; ongoing provider turns recheck build
+admission. Audit failure records remain lease-fenced even after paid admission
+expires or rejects further calls. Final build/service handoff and v2 application
+validation passed; the live SQL failure requires a corrected frozen release and
+new validation. This does not recover the
+original truncated failure or resolve the uncertain bootstrap upload.
+
+### Prior architecture review: failure mechanisms and durable corrections
+
+This review separates the original truncated ValidationError, the later confirmed
+fingerprint mismatch, and the current pre-execution verification blocker. They
+are not one failure. The original schema field and the exact request that timed
+out during private recovery cannot be recovered from the retained diagnostics.
+
+| Confirmed design gap | Evidence | Proposed correction |
+| --- | --- | --- |
+| Approval preparation depends on deployment-control-plane availability, although application admission does not. The extra dependency was introduced by session transition helpers to prove running-code identity. | Session r3 transition helper requires ARM deployment inventory; its successor requires private bootstrap and review SCM. `investigations.py` and `application_results.py` instead enforce actor, expiry, policies, evidence and one-attempt reservation. | Add a versioned running-build identity to the existing authenticated readiness contract. Generate a deterministic content manifest during packaging, validate and freeze it in the running process, and bind the approved release to paid admission. Retain provider receipts for deployment audit, not as a prerequisite to every analysis batch. |
+| Analysis availability depends on a model copying an authoritative opaque identity. | `portfolio_schemas.py:93-106` requires both triage and coordinator to generate `incident_fingerprint`; `runtime.py:161-163` rejects a mismatch. R2's retained guard confirms this failure mechanism. | Version the model-output contract to separate analytical content from a trusted identity envelope. The application binds identity from the immutable candidate. Reject unexpected model identity fields; do not overwrite an invalid v1 output and call it valid. Preserve old contracts and historical results explicitly. |
+| Intermediate stage results are held in memory; the durable final result is written only after the entire runtime returns. | `runtime.py:278-301`, `consumer/responses.py:244-255`, `application_jobs.py:234-240`. This falls short of the design's per-stage `AgentStageAttempt` records and visible partial outcomes. | Persist fenced append-only stage attempts and validated stage references as work progresses, including safe stage/invocation/error metadata. Expose partial work as incomplete/failed, never accepted. This improves diagnosis without automatic paid retries or replay. |
+
+The existing runtime/configuration fingerprints identify six configuration
+documents/scopes, not the executing application code
+(`readiness.py:14-17,39-51`). Therefore simply deleting the SCM check would remove
+an assurance rather than replace it. A mutable app-setting version string is also
+insufficient. The new release proof must be tied to the approved package and
+checked by the paid execution path, not only by an earlier browser read.
+
+The deployed identity-copy instruction is a mitigation, not this contract
+redesign. It leaves the model-copy dependency intact. Likewise, fixing the
+disabled-site controller does not remove the control-plane dependency.
+
+Private recovery v2 used 10-second HTTP timeouts, zero transport retries and a
+nominal 60-second lookup window. It recorded no completed request observation.
+The two `ReadTimeout` names can be layers of the HTTPX/HTTPCore exception chain,
+not proof of two requests or retries. It is not established whether enable PATCH,
+state readback, ARM start, or the first SCM GET timed out. The bootstrap's safe
+disabled/disarmed state was independently verified. Do not diagnose a network,
+RBAC or model-timeout root cause from these exception names alone.
+
+Recommended sequence: running-build proof and admission decoupling; versioned
+trusted identity envelope; durable stage diagnostics; then the one authorized
+Midstream verification against unchanged evidence. Existing identity, source,
+expiry, citation, accounting, no-replay and human-review/publication gates remain.
+At the time of this review these were proposed, not completed, corrections.
+No Azure action or model call was made for this architecture review.
+
+### Private verification recovery attempted; paid run remains unused
+
+The user approved temporary verification through the existing private bootstrap.
+An isolated nine-GET provider operation and expiring receipts were prepared;
+203 agent checks and 148 parent provider/deployment checks passed. The first
+invocation exposed a disabled-site integration defect: starting a disabled app
+does not enable it, and its safe inactive state is `Disabled`, not only `Stopped`.
+The local controller now explicitly enables only while disarmed, restores the
+prior disabled state, preserves original failures, and refuses automatic upload
+resubmission. Fresh parent recovery/provider/deployment checks: 161 passed.
+
+The original bootstrap upload intent `6ba94604e74144a7a499c3ee7002cf51` has an
+unknown outcome. A separately versioned, freshly validated reconciliation ran
+once without ZIP POST or verifier arming, but returned two `ReadTimeout` errors
+and a `TimeoutError`. It did not establish a provider receipt. Independent ARM
+readback confirms bootstrap `enabled=false`, `state=Disabled`, authorization
+`false`, and no manifest/attempt settings. It is not left active or armed.
+
+The approved r3 worker setting change and paid AI run have not occurred.
+Do not repeat the uncertain upload or infer success/absence. Verification is
+blocked until fresh correlated provider evidence is available. Frozen artifacts:
+`.build/midstream-verification-r3-private-v1` and
+`.build/midstream-r3-private-recovery-v2`. Original failed AI jobs remain immutable.
+
+### Approved r3 verification blocked before execution - September18 21:32 UTC
+
+The user explicitly approved exactly one new verification batch after code
+delivery. Its one-setting transition helper passed 109 offline checks, but live
+preparation stopped before any Azure write: ARM worker deployment inventory and
+exact-deployment routes return HTTP200 with JSON followed by ASP.NET Runtime
+Error HTML. Two API versions and explicit JSON Accept/no-cache reproduce it.
+This is distinct from review authentication, evidence readiness or model failure.
+Fresh authenticated r2 readiness at 21:26:59Z still verifies the unchanged source
+and effective settings.
+
+No new approval ID or paid run was created; the r3 authorization remains unused.
+Do not parse only the successful-looking prefix or substitute historical delivery
+receipts for the required fresh provider check. Recovery requires Azure service
+recovery or separately approved fresh verification from an already-authorized
+private execution context. Sanitized diagnostics and six passing diagnostic tests:
+`.build/midstream-r3-arm-diagnostics-v1`; support correlation
+`52698254-a147-4945-962d-895b727c81e8`.
+
+### Identity context correction deployed - September18 20:19 UTC
+
+Worker `a95c8110-8736-4458-8396-450e46b787bb` carries the exact one-member
+`agentic_itops/runtime.py` correction. Tools/publisher were redelivered with
+identical bytes solely for the existing three-package deployment contract.
+Review remains `f92edeff-3e40-480b-8000-f7f56788de39`.
+Frozen proof `a8d17023283007a649f7c9acd491d108e1958d7a8f9340139e2e2103cfcf5b0d`;
+worker ZIP `f0355ae93d774319663abb75016e413bfe0363196e60213af18945bf16fe309c`.
+All required Functions are indexed. Bootstrap is disabled/disarmed; no SQL-admin
+window was needed. Authentication and live resource-scoped roles are unchanged.
+
+The complete fresh predeployment check set passed 353 targeted tests.
+Authenticated model-free readiness at 20:19:02Z verified SQL, Search and
+projection access, unchanged candidate bytes/content, and unchanged effective
+approval/runtime/policy/source fingerprints. No inference, embedding or result
+write occurred. Budget at 20:19:35Z confirms unchanged 135 historical chat calls,
+23 embeddings and USD5.603725754, including both failed Midstream attempts.
+
+Code delivery is complete; a successful live AI investigation is not.
+The one-shot r2 approval is consumed. No new approval ID, paid attempt, acceptance,
+closure or publication was created by this correction.
+Proof: `.build/midstream-identity-r1/live-release-verification.json`;
+session `midstream-identity-r2-readiness-01` and `midstream-identity-r2-budget-01`.
+
+### Retained guard classified - September18 19:54 UTC
+
+Review provider `f92edeff-3e40-480b-8000-f7f56788de39` started at 19:53:45Z.
+Exact-version verification, anonymous HTTP401 and unchanged resource-scoped
+review roles are confirmed. Authenticated read-only receipt
+`midstream-r2-guard-diagnostic-02` identifies
+`AgentFailure: agent substituted another incident fingerprint`.
+It does not identify the rejecting agent or preserve the rejected value.
+No new model execution occurred; accounting and both failed workflows are unchanged.
+
+Code inspection confirms the supplied candidate already contains the correct
+fingerprint. Initial context lacked an explicit opaque-copy rule, and tool
+continuations repeated progress/gate metadata without repeating identity.
+The bounded correction now supplies `trusted_incident_identity` in both places,
+including the exact fingerprint and instructions never to recompute, strip the
+prefix or substitute other identifiers. The original independent equality guard
+is unchanged; invalid model output is not patched into an apparent success.
+This hardens a demonstrated input-contract gap, not proof of the model's internal
+reason for its unavailable rejected value. Offline integration covers detector
+and operator workflows, all continuations and terminal rejection by both
+fingerprint-producing agents: 168 tests passed before packaging.
+A further live AI verification needs separate explicit approval; r2 is consumed.
+
+### Diagnostic batch outcome - September18 19:40 UTC
+
+Readiness fingerprints deployed successfully. The one approved worker
+approval-ID change was applied at 19:29:16Z and reconciled against fresh runtime
+evidence at 19:33:49Z. New preparation root
+`a2e1f92860be18aede2027b7c7e176b61a489f7427530a4ccee63af0e5dba076`
+completed model-free. At 19:35:59Z, old/new candidates proved the same normalized
+content SHA256 `3def672b5f21a3e683daa7a001137a270c60d59474a153434ac728576c241fc6`,
+with distinct batch provenance checked separately. The new raw candidate hash is
+`cbdffbfb6740e70657334bf6770417b6e4935fd3fbeacbe73ca9165719230817`.
+Source, window, pump, actor, question, observations and references are unchanged.
+
+Exactly one paid reasoning child,
+`6bcda4141fa66906afd8474550d08fc7ea15c4eb80a395b66a606fe7cfa0b2c7`,
+was advanced at 19:37:29Z. Review returned HTTP503 at 19:39:42Z; SQL confirms
+failed/no result/no projection child. Diagnostics report `AgentFailure`, not the
+original `ValidationError`; the exact runtime guard is not yet classified.
+Its 19 chat calls and three embeddings are settled (12 dispatches,
+USD0.391368516 conservative accounting). No stop reason is recorded; the failure
+preceded the 180-second deadline. Totals: 135 chat calls (130 settled, five
+unchanged unknown), 23 settled embeddings and USD5.603725754. Agent invocation
+counts do not establish successful stage outputs.
+
+The one-shot diagnostic authorization is consumed. No retry, acceptance, closure
+or publication occurred. A review-only correction classifies exact known runtime
+guard messages and bounded coordinator progress from retained records, without
+new model calls, raw-error exposure or changes to any validator/approval.
+Evidence: session `midstream-r2-model-*` receipts and
+`.build/midstream-diagnostic-r2-readiness-v1` immutable activation/comparison proofs.
+
+### Earlier preparation: explicitly approved batch readiness prerequisite
+
+The user approved exactly one new Midstream diagnostic batch with unchanged
+source/window/pump/question. Existing one-workflow-per-investigation admission
+requires a new server-held approval ID; this creates a new candidate, not a
+linked revision of the failed candidate. The old failure and ledger stay intact.
+At this earlier preparation checkpoint no new paid call had run.
+
+The prepared `midstream-readiness-r1` correction adds fingerprint-only metadata
+to existing authenticated, source-bound, read-only readiness. Candidate bytes
+are verified against their immutable reference before hashing content excluding
+only `incident_id`, `incident_fingerprint`, `trigger.approval_id`,
+`trigger.request_job_id` and `trigger.requested_at_utc`. Excluded values are
+separately validated against each batch. Every substantive evidence field remains
+fingerprint-sensitive. Runtime/approval/policy/source fingerprints and an operator
+fingerprint support authorized fresh configuration checks without direct access
+to private SCM. No raw documents, prompts or model outputs are exposed.
+
+Activation tooling requires fresh actual browser captures, exact package delivery
+provenance and unchanged ARM settings before one explicit approval-ID update.
+It retains immutable intent/readback and cannot silently repeat a write.
+Old artifacts and failed jobs are never reused as new attempts. Deployment,
+old/new evidence equality and dependency checks must succeed before the one
+separately approved paid advancement. The original model defect remains unresolved.
 
 ### Validation-boundary diagnostic correction
+
+Deployed and verified at 17:53Z on September18. Worker provider is
+`19c22394-528d-48d5-9885-2f77c40f7dc0`; review provider is
+`0824befa-f9a2-4275-b93a-b098909f1959`, with exact-version runtime startup
+at 17:50:48Z. Tools/publisher retained identical code bytes. All Functions are
+indexed; bootstrap is disabled/disarmed; anonymous review remains HTTP401.
+Following deployment warm-up, a fresh authenticated browser loaded the dashboard.
+At 17:56:28Z, its read-only budget receipt confirmed
+`details_unavailable=stored_diagnostic_truncated` for the original Midstream
+failure. The exact schema field/agent is still not recoverable from that record.
+Historical accounting remains unchanged at 116 chat calls, 20 embeddings and
+USD5.212357238. No replacement model call has occurred.
+Evidence: `.build/midstream-validation-r1/live-release-verification.json` and
+session `midstream-validation-legacy-budget-02.json`.
 
 The Responses engine previously raised verbose JSON Schema exceptions directly
 at four boundaries: static agent output, dynamically trusted citations, function

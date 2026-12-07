@@ -27,10 +27,25 @@ ASSETS = (
     "agentic_itops/review/templates/dashboard.html",
     "agentic_itops/review/static/review.css",
     "agentic_itops/review/static/review.js",
+    "agentic_itops/review/templates/watch.html",
+    "agentic_itops/review/static/watch.css",
+    "agentic_itops/review/static/watch.js",
+    "agentic_itops/review/static/watch-analysis.js",
+    "agentic_itops/review/static/watch-agent.js",
+    "agentic_itops/review/static/watch-recipes.js",
+    "agentic_itops/review/static/watch-outputs.js",
+    "agentic_itops/review/static/watch-notifications.js",
+    "agentic_itops/review/static/watch-reactive.js",
 )
 FORBIDDEN = {".venv", ".azure", ".build", ".git", "__pycache__", "node_modules", "local.settings.json"}
 ARTIFACTS = {"runtime.json", "bindings.json", "registration-plan.json", "registration-receipt.json", "access-probe-contract.json"}
 ARTIFACTS |= {f"runtime-archive-{index}.json" for index in range(1, 9)}
+ARTIFACTS |= {"watch-agent-registration-plan.json", "watch-agent-registration-receipt.json",
+              "watch-agent-budget.json"}
+ARTIFACTS |= {"watch-compressor-agent-registration-plan.json",
+              "watch-compressor-agent-registration-receipt.json"}
+ARTIFACTS |= {"watch-recipe-execution-plan.json", "watch-recipe-registration-plan.json",
+              "watch-recipe-registration-receipt.json"}
 SEARCH_SCHEMA_ASSET = "services/publisher/knowledge-index.schema.json"
 
 
@@ -67,6 +82,11 @@ def validate_function_zip(content: bytes, service: str) -> None:
             required.add(".runtime/access-probe-contract.json")
         if not required <= set(names):
             raise ValueError(f"{service} package is missing deployment runtime artifacts")
+        if ".release/package.json" in names or ".release/manifest.json" in names:
+            from agentic_itops.release_identity import validate_package_files
+            release = validate_package_files({name: archive.read(name) for name in names})
+            if release["service"] != service:
+                raise ValueError("Function running-build service differs from package role")
         for name in required:
             if name.endswith(".json"):
                 value = json.loads(archive.read(name))
@@ -120,7 +140,12 @@ def sources(root: Path, service: str) -> dict[str, bytes]:
     if service not in SERVICES:
         raise ValueError("unknown service")
     profile = PROFILES[service]
-    files = {"requirements.txt": requirements(root, profile)}
+    from agentic_itops.release_identity import CONTENT_VERSION, PACKAGE_PATH
+    files = {
+        "requirements.txt": requirements(root, profile),
+        PACKAGE_PATH: json.dumps({"version": CONTENT_VERSION, "service": service},
+                                 sort_keys=True, separators=(",", ":")).encode(),
+    }
     if service == "bootstrap":
         for path in sorted((root / "deployment").glob("*.py")):
             key, data = _read(root, path)
@@ -166,7 +191,8 @@ def add_artifacts(files: dict[str, bytes], artifacts: list[str]) -> None:
     seen = set()
     for argument in artifacts:
         name, separator, source = argument.partition("=")
-        if not separator or name not in ARTIFACTS or name in seen:
+        recipe_document = re.fullmatch(r"watch-recipes/[0-9a-f]{64}\.json", name) is not None
+        if not separator or (name not in ARTIFACTS and not recipe_document) or name in seen:
             raise ValueError("artifact must be one unique approved runtime filename=path")
         seen.add(name)
         data = Path(source).read_bytes()
@@ -179,6 +205,8 @@ def add_artifacts(files: dict[str, bytes], artifacts: list[str]) -> None:
 
 def stage(path: Path, files: dict[str, bytes]) -> None:
     """Stage exactly the same source set used by ZIP; reject stale/unowned directories."""
+    from agentic_itops.release_identity import finalize_package
+    files, _ = finalize_package(files)
     path.mkdir(parents=True, exist_ok=True)
     expected = set(files)
     existing = {p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()}
@@ -195,6 +223,8 @@ def stage(path: Path, files: dict[str, bytes]) -> None:
 def write_zip(path: Path, files: dict[str, bytes]) -> dict:
     if not files:
         raise ValueError("refuse empty package")
+    from agentic_itops.release_identity import finalize_package, MANIFEST_PATH
+    files, content_sha256 = finalize_package(files)
     path.parent.mkdir(parents=True, exist_ok=True)
     for name in files:
         parts = PurePosixPath(name).parts
@@ -207,8 +237,12 @@ def write_zip(path: Path, files: dict[str, bytes]) -> dict:
             entry.external_attr = 0o100644 << 16
             entry.compress_type = ZIP_DEFLATED
             archive.writestr(entry, data)
-    return {"package": path.name, "sha256": sha256(path.read_bytes()).hexdigest(),
-            "bytes": path.stat().st_size, "members": len(files)}
+    result = {"package": path.name, "sha256": sha256(path.read_bytes()).hexdigest(),
+              "bytes": path.stat().st_size, "members": len(files)}
+    if content_sha256 is not None:
+        result.update(content_sha256=content_sha256, content_manifest=MANIFEST_PATH,
+                      service=json.loads(files[MANIFEST_PATH])["service"])
+    return result
 
 
 def main() -> None:
